@@ -1,0 +1,31 @@
+[Unit]
+Description=Dazfire collector (leases, Zeek, Suricata, firewall drops -> SQLite)
+After=network-online.target suricata.service zeek.service kea-dhcp4-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dazfire
+ExecStart=/usr/bin/python3 -m dazfire.collector
+Restart=on-failure
+RestartSec=5
+
+# Runs as root to read root-only logs, but locked down: it parses hostile
+# data, so it gets no network, no write access outside its DB directory,
+# and only the capability to READ files it doesn't own.
+PrivateNetwork=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/dazfire
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

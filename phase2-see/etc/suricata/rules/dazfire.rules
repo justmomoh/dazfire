@@ -1,0 +1,9 @@
+# Dazfire local Suricata rules (merged in by suricata-update --local).
+# sid range 9000000-9099999 reserved for Dazfire.
+
+# Acceptance-test rule: fires when any device looks up this name.
+# Test from a client:  dig dazfire-test.example
+alert dns any any -> any any (msg:"DAZFIRE TEST dns lookup of dazfire-test.example"; dns.query; content:"dazfire-test.example"; nocase; classtype:misc-activity; sid:9000001; rev:1;)
+
+# IoT devices should not be running SSH servers that talk to the internet.
+alert tcp 10.10.30.0/24 22 -> !$HOME_NET any (msg:"DAZFIRE IoT device serving SSH to the internet"; flow:established,from_server; classtype:policy-violation; sid:9000010; rev:1;)

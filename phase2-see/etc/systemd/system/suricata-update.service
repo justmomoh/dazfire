@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Suricata rules (ET Open + Dazfire local rules)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/suricata-update --local /etc/suricata/rules/dazfire.rules
+ExecStartPost=-/usr/bin/suricatasc -c reload-rules

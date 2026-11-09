@@ -1,0 +1,15 @@
+[Unit]
+Description=Dazfire: disable NIC offloads on monitored interfaces (accurate IDS capture)
+After=network-online.target
+Wants=network-online.target
+Before=suricata.service zeek.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# __LAN__ / __IOT__ filled in by install.sh. '-' = don't fail if a feature isn't supported.
+ExecStart=-/usr/sbin/ethtool -K __LAN__ gro off lro off
+ExecStart=-/usr/sbin/ethtool -K __IOT__ gro off lro off
+
+[Install]
+WantedBy=multi-user.target

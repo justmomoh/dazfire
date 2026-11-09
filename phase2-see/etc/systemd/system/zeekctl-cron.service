@@ -1,0 +1,6 @@
+[Unit]
+Description=zeekctl cron (log archiving/expiry, crash recovery)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/zeek/bin/zeekctl cron

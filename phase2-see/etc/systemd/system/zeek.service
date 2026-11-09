@@ -1,0 +1,14 @@
+[Unit]
+Description=Zeek network security monitor (zeekctl cluster)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/zeek/bin/zeekctl deploy
+ExecStop=/opt/zeek/bin/zeekctl stop
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
