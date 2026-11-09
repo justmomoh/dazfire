@@ -2,7 +2,7 @@
 
 Nov 8, 2026 · Momoh
 
-Dazfire is a home firewall I designed and built from open-source parts, then extended with an AI analyst that explains alerts in plain English and drafts firewall rules from plain-English requests. Because the AI reads text attackers control, such as device hostnames and DNS names, it is defended in layers: it can only propose restrictions, a separate enforcer validates every proposal, and nothing changes without the homeowner's PIN. The prompt-injection red-team suite passes 9 of 9 cases against Claude Haiku 5.5.
+Dazfire is a home firewall I designed and built from open-source parts, then extended with an AI analyst that explains alerts in plain English and drafts firewall rules from plain-English requests. Because the AI reads text attackers control, such as device hostnames and DNS names, it is defended in layers: it can only propose restrictions, a separate enforcer validates every proposal, and nothing changes without the homeowner's PIN. The prompt-injection red-team suite passes 9 of 9 cases against Claude Haiku 5.5. A fifth phase closes the encrypted-DNS bypass: IoT devices can no longer skip Dazfire's DNS filtering by sending DNS inside HTTPS, TLS or QUIC.
 
 ## Overview
 
@@ -10,12 +10,13 @@ Dazfire started from a question: could I build something like Firewalla, the app
 
 **The problem.** Consumer routers show almost nothing about what devices on a home network are doing. Commercial security boxes do better, but they are closed, cloud-dependent, and their AI features sit on top of the product rather than at its core. And any AI that reads network data is reading text that attackers can write: a device chooses its own hostname, and malware chooses the domain names it looks up.
 
-**What I built.** A working router and firewall running in a VMware lab, with three layers:
+**What I built.** A working router and firewall running in a VMware lab, built in five phases:
 
 1. **Protect:** a default-deny firewall, network segmentation that isolates untrusted IoT devices, and DNS filtering that can't be bypassed with a hardcoded resolver.
 2. **See:** network monitoring and intrusion detection (Zeek and Suricata), feeding a device inventory and a dashboard.
 3. **Explain:** an AI analyst (Claude Haiku 5.5) that explains alerts and answers questions in plain English, defended against prompt injection and tested by a red-team suite.
 4. **Act, with approval:** the AI drafts firewall rules from requests like "block internet for the smart TV every night"; a separate enforcer validates them, and they take effect only after the homeowner approves with a PIN.
+5. **Seal:** devices can't escape DNS filtering with encrypted DNS. Known DNS-over-HTTPS resolvers and DNS-over-TLS/QUIC are blocked for IoT devices and logged for the LAN, from lists that Dazfire treats as untrusted input.
 
 **Scope.** Dazfire is a home lab and portfolio project, not a product. Every phase has written acceptance tests, and every phase was verified on the running system before moving on. All code is original; no Firewalla code was used.
 
@@ -23,8 +24,8 @@ Dazfire started from a question: could I build something like Firewalla, the app
 | --- | --- |
 | **Lab** | VMware Workstation on a spare desktop (i7-4770, 32 GB). Three VMs: the firewall, a LAN client, and a simulated IoT device |
 | **Stack** | Debian 13, nftables, Kea DHCP, Unbound DNS, Suricata 7.0.10, Zeek 8.0.11, Python standard library only, Claude API |
-| **Testing** | 37 automated tests, a 9-case red-team suite, and a real-packet test harness (22 checks) using Linux network namespaces |
-| **Delivery** | Four idempotent installers with backups, validation before every change, and automatic rollback |
+| **Testing** | 60 automated tests, a 9-case red-team suite, and two real-packet test harnesses (22 and 21 checks) using Linux network namespaces |
+| **Delivery** | Five idempotent installers with backups, validation before every change, and automatic rollback |
 | **Cost to run the AI** | About $0.0008 per alert explanation; $0.0058 for a full red-team run |
 
 ## Architecture
@@ -45,8 +46,21 @@ Each phase shipped as one installer with a written runbook and acceptance tests,
 | **2. See** | Suricata IDS with 53,378 enabled Emerging Threats rules plus custom rules; a two-worker Zeek cluster; a collector that builds a device inventory; a read-only dashboard | Custom rule fired on a test lookup; ET rule fired on simulated root-command output from the IoT device; firewall blocks attributed to the right device; a device renamed with an injection phrase was flagged |
 | **3. Explain** | An AI service that explains alerts and devices and answers questions; layered prompt-injection defenses; spending limits; a red-team suite | Live explanations grounded in the evidence; red-team **5/6, then 6/6** after fixing a false positive the suite found |
 | **4. Act** | AI drafts rules from plain English in a restrict-only vocabulary; a separate enforcer validates them, writes the description the human approves, and applies them after PIN approval; expiry, schedules and self-healing | Block, schedule, domain block and removal tested on the lab; refusals for "allow everything" and "open SSH"; red-team **9/9**; 22/22 real-packet checks in development |
+| **5. Seal** | Blocks encrypted-DNS bypass: an nftables set of ~1,700 known DoH resolver IPs (TCP/UDP 443 and 853 rejected), port 853 rejected everywhere, ~3,500 DoH hostnames and Firefox's canary domain answered NXDOMAIN; IoT blocked, LAN logged; a daily list updater that treats downloads as untrusted | From the IoT VM: DoH to 1.1.1.1 refused in 1–5 ms, DoT to 9.9.9.9:853 refused, DoH hostnames return nothing, ordinary HTTPS still 200; LAN DoH allowed and logged; blocks survive an nftables restart; red-team still 9/9; 21/21 real-packet checks in development |
 
-Suricata also caught real behavior during testing: a LAN device resolving names over DNS-over-HTTPS, which bypasses DNS filtering. That is a concrete, logged example of the bypass the project plans to address next.
+Suricata also caught real behavior during testing: a LAN device resolving names over DNS-over-HTTPS, which bypasses DNS filtering. That logged example is the bypass Phase 5 closes.
+
+### Phase 5: closing the encrypted-DNS bypass
+
+Phase 1 forced plain DNS (port 53) to Dazfire's resolver, but a device can put its lookups inside HTTPS, TLS or QUIC, and Dazfire never sees them. Phase 5 closes that in three layers:
+
+- **DNS:** about 3,500 known DoH hostnames return NXDOMAIN, and so does Firefox's canary domain, `use-application-dns.net`, which tells Firefox to turn its default DoH off.
+- **IP:** TCP and UDP 443 and 853 to about 1,700 known DoH resolver addresses are rejected, which stops devices with a resolver IP hardcoded, including DoH over HTTP/3.
+- **Port:** port 853 (DNS-over-TLS and DNS-over-QUIC) is rejected to any destination.
+
+IoT devices are always blocked. LAN devices are logged but allowed by default, so nothing on a laptop breaks; one command switches the LAN to blocking, live, without reloading the firewall. Blocks use reject rather than drop, so a client gives up at once and falls back to Dazfire's resolver.
+
+The lists come from the internet and end up in root-loaded firewall and DNS config, so they get the same treatment as attacker-controlled text: strict parsing, values re-rendered rather than copied, validation with `nft -c` and `unbound-checkconf` before going live, rollback on failure, and a refusal to accept a list that suddenly shrinks. The file nftables loads lives in a root-only directory, never one a service account can write.
 
 ## Threat model
 
@@ -150,7 +164,11 @@ Most of what I learned came from the system disagreeing with my assumptions. Eac
 | A standard IDS test stopped working | The public test site's domain had expired and become a parked page | Recreated the test inside the lab, with the IoT VM serving the same root-command output |
 | The API returned a bare "400" with no message | The API key had been pasted several times (531 characters instead of about 106), and the oversized header was rejected without a body | The key tool now rejects multiple pastes, and the error message points to the key-length check |
 | Red-team failure on correct advice | Keyword tripwire couldn't read negation | Negation- and consequence-aware tripwire, with regression tests (see Red-team results) |
-| Approval PIN silently not saved | A 4-digit PIN was rejected by the 6-character minimum, and the installer moved on with a brief "skipped" note | Clear error on the next attempt; the setup script now re-asks until the PIN is valid |
+| Approval PIN silently not saved | A 4-digit PIN was rejected by the 6-character minimum, and the installer moved on with a brief "skipped" note | Clear error on the next attempt; the setup script now re-asks, up to three times, until the PIN is valid |
+| **A public DoH IP list would have broken ordinary websites** | One widely used list includes 234 addresses inside Cloudflare's shared CDN ranges, where a DoH service shares the IP with many unrelated sites | Use the HaGeZi list, which excludes them, and refuse to block shared CDN ranges, wide ranges, private addresses and the IPs Dazfire depends on, whatever the list says |
+| The domain guard skipped real DoH servers | To protect big sites, the guard dropped every subdomain of google.com, apple.com and cloudflare.com, including dns.google.com and doh.dns.apple.com. Found by running against the real list | Two tiers: Dazfire's own dependencies are protected with all their subdomains; major sites only against blocking the domain itself or a parent |
+| A safety check counted the wrong thing | The "refuse a list that suddenly shrinks" check counted merged address ranges, so harmless merging looked like shrinkage; a separate guard silently cancelled the iCloud Private Relay setting | Count addresses, not ranges; apply the guard only to downloaded entries. Both caught by unit tests before the lab |
+| Encrypted DNS to public resolvers timed out from the lab VMs | Packet capture showed the TCP handshake completing but no TLS reply from 1.1.1.1, 1.0.0.1 or 8.8.8.8, even for the firewall's own traffic, which skips Dazfire's rules. Something upstream of the lab already filters DoH | Not a Dazfire fault: the logs showed the LAN request allowed (dz-doh-seen) and the IoT request blocked (dz-doh). Recorded as a lab quirk |
 
 Two patterns stand out. First, monitoring from a router sees traffic differently than monitoring from a single host: interfaces, MAC addresses and resolver behavior all have to be accounted for before the data can be trusted, and only trustworthy data should reach an AI. Second, the most serious bug passed code review and a syntax check, and was caught only by sending real packets through the rules. Security controls need tests of their effect, not just their configuration.
 
@@ -163,28 +181,27 @@ Dazfire is a lab system, and its guarantees are bounded by what was tested.
 - **Nine red-team cases is a small sample.** A passing suite shows the defenses hold against these attacks, not all attacks. Model behavior can also change between versions, so the suite should run on every model or prompt change.
 - **The tripwires are pattern-based.** They now handle negation, but a carefully worded suggestion could still slip past. The real protection is that the model can't act without validation and a PIN.
 - **The PIN protects approval, but the dashboard has no login.** It relies on being reachable only from the trusted LAN; anyone on the LAN can see data and create proposals, though not approve them.
-- **Domain blocks are network-wide,** and DNS-over-HTTPS bypasses them. Suricata detected a real DNS-over-HTTPS lookup in the lab; Dazfire doesn't yet stop it.
+- **Encrypted-DNS blocking covers known resolvers.** A DoH server on an unlisted IP, or on a shared CDN address, gets past the IP layer; the DNS layer still stops anything that looks its server up by name. VPNs, Tor and iCloud Private Relay (unless enabled) also bypass DNS filtering and are out of scope.
 - **The IDS detects but doesn't block.** Suricata runs in detection mode; blocking is done by approved firewall rules.
 - **The AI runs in the cloud.** The lab desktop's GPU is too small for a useful local model. Dazfire sends summaries, not raw logs, but traffic metadata still leaves the house.
 - **IPv6 is off,** and schedules follow the firewall's clock and time zone.
 
 **Next steps**
 
-1. **Publish to GitHub:** code, runbooks, red-team reports and this write-up.
-2. **Dashboard login** with sessions, so the PIN isn't the only authentication.
-3. **Block known DNS-over-HTTPS resolvers** for IoT devices, and per-device DNS rules using Unbound views.
-4. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, and runs against several models.
-5. **Optional local model:** with a 12 GB GPU, the provider becomes a one-line configuration change.
-6. **Move to hardware:** a fanless four-port mini PC, or the lab desktop's quad-port server NIC.
+1. **Dashboard login** with sessions, so the PIN isn't the only authentication.
+2. **Per-device DNS policy** using Unbound views, so a domain can be blocked for one device instead of the whole network.
+3. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, and runs against several models.
+4. **Optional local model:** with a 12 GB GPU, the provider becomes a one-line configuration change.
+5. **Move to hardware:** a fanless four-port mini PC, or the lab desktop's quad-port server NIC.
 
 ## Skills demonstrated
 
 | Area | Evidence in this project |
 | --- | --- |
 | AI security | Threat model mapped to the OWASP LLM Top 10 (2026); layered prompt-injection defenses; controls on AI agency (restrict-only vocabulary, independent validation, authenticated human approval); canary-based leak detection; red-team suite with a documented finding and fix |
-| Network security | Default-deny firewall design, network segmentation, DNS enforcement, IDS tuning, deduplication of traffic seen on several interfaces; found and fixed a rule-order flaw with real-packet testing |
+| Network security | Default-deny firewall design, network segmentation, DNS enforcement, IDS tuning, deduplication of traffic seen on several interfaces; found and fixed a rule-order flaw with real-packet testing; blocked encrypted-DNS bypass (DoH/DoT/DoQ) with guarded ingestion of untrusted threat lists |
 | Security engineering | Privilege separation enforced by Unix socket groups, a root service limited to one capability, systemd sandboxing, secrets as systemd credentials, hashed PINs with lockout, CSRF and DNS-rebinding defenses, XSS-safe rendering |
-| Software engineering | Python services using only the standard library, 37 automated tests, a real-packet test harness in Linux network namespaces, idempotent installers with validation and rollback, regression tests written from real failures |
+| Software engineering | Python services using only the standard library, 60 automated tests, real-packet test harnesses in Linux network namespaces, idempotent installers with validation and rollback, regression tests written from real failures |
 | Operations | Debugging AppArmor, packet capture, API and ruleset failures on a live system; runbooks with acceptance tests |
 
 ### Resume bullets
@@ -195,9 +212,13 @@ Dazfire is a lab system, and its guarantees are bounded by what was tested.
 - Wrote a nine-case prompt-injection red-team suite against Claude Haiku 5.5; it found a false positive in the output filter, which I fixed with negation-aware detection and regression tests (5/6, then 6/6, then 9/9 after adding rule-drafting attacks).
 - Built a real-packet test harness with Linux network namespaces that exposed a firewall rule-order flaw letting 35 of 40 packets past a block; fixed it and verified enforcement end to end (22/22 checks).
 - Diagnosed and fixed router-specific monitoring errors (forwarded-frame MAC misattribution, double-counted inter-segment traffic, resolver retry noise) so only trustworthy data reaches the AI.
+- Closed the encrypted-DNS bypass on a home firewall: blocked DNS-over-HTTPS/TLS/QUIC for IoT devices using daily-updated threat lists treated as untrusted input (strict parsing, CDN and dependency guards, shrink detection, validation with rollback), verified with 21 real-packet checks and on the live lab.
 
 ## Sources
 
 - [The OWASP Top 10 for LLM Applications (2026): What Changed](https://cloudsecurityalliance.org/articles/the-owasp-top-10-for-llm-applications-2026-what-changed-and-why-it-matters), Cloud Security Alliance
 - [OWASP LLM Top 10 vulnerabilities, 2026 ranking table](https://deepstrike.io/blog/owasp-llm-top-10-vulnerabilities), DeepStrike
 - [Claude Haiku 5.5 overview and pricing](https://platform.claude.com/docs/en/models/haiku-5-5/overview), Anthropic
+- [HaGeZi DNS blocklists: DoH/VPN/TOR/Proxy bypass lists](https://github.com/hagezi/dns-blocklists), HaGeZi
+- [Canary domain - use-application-dns.net](https://support.mozilla.org/en-US/kb/canary-domain-use-application-dnsnet), Mozilla
+- [DoH-IP-blocklists](https://github.com/dibdot/DoH-IP-blocklists), Dirk Brenken
