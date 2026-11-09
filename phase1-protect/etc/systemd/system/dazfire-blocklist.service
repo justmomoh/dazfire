@@ -1,0 +1,8 @@
+[Unit]
+Description=Dazfire blocklist update
+Wants=network-online.target
+After=network-online.target unbound.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dazfire-blocklist-update
