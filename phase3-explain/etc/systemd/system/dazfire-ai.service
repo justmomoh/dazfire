@@ -1,0 +1,42 @@
+[Unit]
+Description=Dazfire AI (explain-only; sole holder of the API key)
+After=network-online.target dazfire-collector.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dazfire-ai
+Group=dazfire
+WorkingDirectory=/opt/dazfire
+ExecStart=/usr/bin/python3 -B -m dazfire.ai.service
+Restart=on-failure
+RestartSec=5
+
+# The API key is passed as a systemd credential: only this service can read it,
+# it never appears in config files, environment variables or process listings.
+LoadCredential=anthropic_key:/etc/dazfire/anthropic.key
+
+# Unix socket for the dashboard (/run/dazfire-ai, group dazfire) + private audit log
+RuntimeDirectory=dazfire-ai
+RuntimeDirectoryMode=0750
+StateDirectory=dazfire-ai
+StateDirectoryMode=0700
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

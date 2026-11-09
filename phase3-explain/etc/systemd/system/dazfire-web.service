@@ -1,0 +1,31 @@
+[Unit]
+Description=Dazfire dashboard (LAN only; AI requests proxied to dazfire-ai)
+After=network-online.target dazfire-collector.service dazfire-ai.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dazfire
+Group=dazfire
+WorkingDirectory=/opt/dazfire
+ExecStart=/usr/bin/python3 -B -m dazfire.web
+Restart=on-failure
+RestartSec=5
+
+# Network-facing process: unprivileged user, no capabilities, read-only system.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
