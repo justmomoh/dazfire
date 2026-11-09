@@ -1,0 +1,145 @@
+"""Configuration loader (/etc/dazfire/dazfire.conf, INI format)."""
+import configparser
+import ipaddress
+import os
+
+DEFAULT_PATH = os.environ.get("DAZFIRE_CONF", "/etc/dazfire/dazfire.conf")
+
+DEFAULTS = {
+    "paths": {
+        "db": "/var/lib/dazfire/dazfire.db",
+        "kea_leases": "/var/lib/kea/kea-leases4.csv",
+        "zeek_logs": "/opt/zeek/logs/current",
+        "suricata_eve": "/var/log/suricata/eve.json",
+    },
+    "network": {
+        "lan_if": "ens34",
+        "iot_if": "ens35",
+        "lan_net": "10.10.10.0/24",
+        "iot_net": "10.10.30.0/24",
+        "router_ips": "10.10.10.1,10.10.30.1",
+        "router_macs": "",
+        # DHCP search domains: "x.com.lan.dazfire.home" is a resolver retry, not a real lookup
+        "search_domains": "lan.dazfire.home,iot.dazfire.home",
+    },
+    "web": {"bind": "10.10.10.1", "port": "8080",
+            # Host headers accepted (DNS-rebinding protection); any port
+            "allowed_hosts": "10.10.10.1,fw.dazfire.home,localhost,127.0.0.1"},
+    "ai": {
+        "provider": "anthropic",          # anthropic | offline
+        "model": "claude-haiku-5-5",
+        "api_url": "https://api.anthropic.com/v1/messages",
+        "max_tokens": "4000",
+        "timeout": "90",
+        "max_calls_per_hour": "30",
+        "daily_budget_usd": "1.00",
+        # USD per million tokens; check current pricing for your model
+        "price_in_per_mtok": "0.10",
+        "price_out_per_mtok": "0.50",
+        "socket": "/run/dazfire-ai/ai.sock",
+        "state_db": "/var/lib/dazfire-ai/ai.db",
+    },
+    "enforcer": {
+        "socket": "/run/dazfire-enforcer/ctl.sock",
+        "state_db": "/var/lib/dazfire-enforcer/rules.db",
+        "pin_file": "/etc/dazfire/approval.pin",
+        "unbound_rules_file": "/etc/unbound/unbound.conf.d/zz-dazfire-rules.conf",
+        "reconcile_interval": "15",
+        "max_active": "200",
+        "max_pending": "20",
+        "pending_ttl_minutes": "30",
+        # Never blockable: Dazfire's own updates, the AI API, time, local names
+        "protected_domains": "dazfire.home,local,localhost,anthropic.com,debian.org,opensuse.org,"
+                             "emergingthreats.net,githubusercontent.com,ntp.org,arpa",
+    },
+    "doh": {
+        # Encrypted-DNS (DoH/DoT/DoQ) bypass protection, Phase 5.
+        # iot: always blocked. lan: "log" (watch only) or "block".
+        "lan_policy": "log",
+        "ip_sources": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/ips/doh.txt",
+        "domain_sources": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-onlydomains.txt",
+        # Apple iCloud Private Relay also bypasses local DNS. Blocking it makes
+        # Apple devices show "Private Relay unavailable on this network".
+        "block_icloud_private_relay": "no",
+        "max_ips": "20000",
+        "max_domains": "50000",
+        # Refuse an update that shrinks the IP list below this fraction of the last one
+        "min_keep_ratio": "0.5",
+        "state_dir": "/etc/dazfire/doh",
+        "unbound_file": "/etc/unbound/unbound.conf.d/zz-dazfire-doh.conf",
+    },
+    "collector": {"interval": "5", "journal": "yes"},
+    "retention": {"flows_days": "7", "dns_days": "7", "alerts_days": "30", "fw_days": "30"},
+}
+
+
+class Config:
+    def __init__(self, path=DEFAULT_PATH):
+        cp = configparser.ConfigParser()
+        cp.read_dict(DEFAULTS)
+        cp.read(path)
+        self.cp = cp
+        self.db = cp["paths"]["db"]
+        self.kea_leases = cp["paths"]["kea_leases"]
+        self.zeek_logs = cp["paths"]["zeek_logs"]
+        self.suricata_eve = cp["paths"]["suricata_eve"]
+        self.lan_net = ipaddress.ip_network(cp["network"]["lan_net"])
+        self.iot_net = ipaddress.ip_network(cp["network"]["iot_net"])
+        self.router_ips = {s.strip() for s in cp["network"]["router_ips"].split(",") if s.strip()}
+        # Dazfire's own interface MACs. A packet the router forwards leaves with the
+        # ROUTER's MAC as source, so these must never be treated as device MACs.
+        self.router_macs = {s.strip().lower() for s in cp["network"]["router_macs"].split(",") if s.strip()}
+        self.search_domains = tuple(
+            "." + s.strip().strip(".").lower() for s in cp["network"]["search_domains"].split(",") if s.strip())
+        self.allowed_hosts = {s.strip().lower() for s in cp["web"]["allowed_hosts"].split(",") if s.strip()}
+        a = cp["ai"]
+        self.ai_provider = a["provider"].strip().lower()
+        self.ai_model = a["model"].strip()
+        self.ai_url = a["api_url"].strip()
+        self.ai_max_tokens = int(a["max_tokens"])
+        self.ai_timeout = float(a["timeout"])
+        self.ai_max_calls_per_hour = int(a["max_calls_per_hour"])
+        self.ai_daily_budget = float(a["daily_budget_usd"])
+        self.ai_price_in = float(a["price_in_per_mtok"])
+        self.ai_price_out = float(a["price_out_per_mtok"])
+        self.ai_socket = a["socket"]
+        self.ai_state_db = a["state_db"]
+        e = cp["enforcer"]
+        self.enf_socket = e["socket"]
+        self.enf_state_db = e["state_db"]
+        self.enf_pin_file = e["pin_file"]
+        self.enf_unbound_file = e["unbound_rules_file"]
+        self.enf_interval = float(e["reconcile_interval"])
+        self.enf_max_active = int(e["max_active"])
+        self.enf_max_pending = int(e["max_pending"])
+        self.enf_pending_ttl = int(e["pending_ttl_minutes"]) * 60
+        self.enf_protected = {s.strip().lower().strip(".") for s in e["protected_domains"].split(",") if s.strip()}
+        d = cp["doh"]
+        self.doh_lan_policy = d["lan_policy"].strip().lower()
+        if self.doh_lan_policy not in ("log", "block"):
+            raise ValueError("[doh] lan_policy must be 'log' or 'block'")
+        self.doh_ip_sources = [u.strip() for u in d["ip_sources"].split(",") if u.strip()]
+        self.doh_domain_sources = [u.strip() for u in d["domain_sources"].split(",") if u.strip()]
+        self.doh_block_relay = cp.getboolean("doh", "block_icloud_private_relay")
+        self.doh_max_ips = int(d["max_ips"])
+        self.doh_max_domains = int(d["max_domains"])
+        self.doh_min_keep_ratio = float(d["min_keep_ratio"])
+        self.doh_state_dir = d["state_dir"]
+        self.doh_unbound_file = d["unbound_file"]
+        self.web_bind = cp["web"]["bind"]
+        self.web_port = cp.getint("web", "port")
+        self.interval = cp.getfloat("collector", "interval")
+        self.journal = cp.getboolean("collector", "journal")
+        self.retention = {k: cp.getint("retention", k) for k in cp["retention"]}
+
+    def segment(self, ip):
+        """Return 'lan', 'iot' or None for an IP string."""
+        try:
+            addr = ipaddress.ip_address(ip)
+        except (ValueError, TypeError):
+            return None
+        if addr in self.lan_net:
+            return "lan"
+        if addr in self.iot_net:
+            return "iot"
+        return None

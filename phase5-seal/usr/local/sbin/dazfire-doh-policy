@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Show or change the LAN's DoH/DoT policy. IoT is always blocked.
+#   sudo dazfire-doh-policy              # show
+#   sudo dazfire-doh-policy lan block    # LAN: reject encrypted DNS bypass
+#   sudo dazfire-doh-policy lan log      # LAN: allow, but log it (default)
+# Changes apply live (no firewall reload, so approved rules stay in force)
+# and are written to /etc/nftables.conf and /etc/dazfire/dazfire.conf.
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-doh-policy ..."; exit 1; }
+CONF=/etc/dazfire/dazfire.conf
+show() {
+  echo "DoH/DoT policy:"
+  echo "  blocked: $(nft list set inet filter dz_doh_block_if | sed -n 's/.*elements = { \(.*\) }/\1/p')"
+  echo "  watched: $(nft list set inet filter dz_doh_watch_if | sed -n 's/.*elements = { \(.*\) }/\1/p')"
+  echo "  resolver IPs in list: $(nft -j list set inet filter dz_doh_v4 | python3 -c 'import json,sys; print(sum(len(o["set"].get("elem",[])) for o in json.load(sys.stdin)["nftables"] if "set" in o))')"
+}
+if [[ $# -eq 0 ]]; then show; exit 0; fi
+[[ $# -eq 2 && $1 == lan && ( $2 == block || $2 == log ) ]] || { echo "Usage: dazfire-doh-policy [lan block|log]"; exit 2; }
+POL=$2
+LAN=$(python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); from dazfire.config import Config; print(Config().cp['network']['lan_if'])")
+IOT=$(python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); from dazfire.config import Config; print(Config().cp['network']['iot_if'])")
+[[ $LAN =~ ^[a-zA-Z0-9._-]{1,15}$ && $IOT =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "bad interface names in $CONF"; exit 1; }
+
+# 1. persistent ruleset (validated before it replaces the live file)
+python3 -B /opt/dazfire/patch_nft.py /etc/nftables.conf /tmp/nftables.doh --lan-policy "$POL" >/dev/null
+nft -c -f /tmp/nftables.doh || { echo "patched ruleset failed nft -c; nothing changed"; exit 1; }
+install -m 0755 /tmp/nftables.doh /etc/nftables.conf; rm -f /tmp/nftables.doh
+
+# 2. live, in one atomic transaction (no flush of other sets)
+if [[ $POL == block ]]; then
+  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { "%s", "%s" }\n' "$IOT" "$LAN" | nft -f -
+else
+  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { "%s" }\nadd element inet filter dz_doh_watch_if { "%s" }\n' "$IOT" "$LAN" | nft -f -
+fi
+
+# 3. remember it
+if grep -q '^lan_policy' "$CONF"; then sed -i "s/^lan_policy.*/lan_policy = $POL/" "$CONF"
+else printf '\n[doh]\nlan_policy = %s\n' "$POL" >> "$CONF"; fi
+show

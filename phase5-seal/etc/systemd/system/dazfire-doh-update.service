@@ -1,0 +1,15 @@
+[Unit]
+Description=Dazfire DoH/DoT bypass protection list update
+After=network-online.target nftables.service unbound.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dazfire-doh-update
+# Needs root for nft and unbound; the rest is narrowed
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

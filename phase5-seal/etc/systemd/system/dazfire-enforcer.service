@@ -1,0 +1,40 @@
+[Unit]
+Description=Dazfire rule enforcer (the only component that can change the firewall)
+After=nftables.service unbound.service dazfire-collector.service
+Wants=nftables.service
+
+[Service]
+Type=simple
+User=root
+# Socket group: contains the dashboard user, NOT the AI user
+Group=dazfire-ctl
+WorkingDirectory=/opt/dazfire
+ExecStart=/usr/bin/python3 -B -m dazfire.enforce.service
+Restart=on-failure
+RestartSec=5
+
+RuntimeDirectory=dazfire-enforcer
+RuntimeDirectoryMode=0750
+StateDirectory=dazfire-enforcer
+StateDirectoryMode=0700
+
+# Root, but only the capability to manage the firewall. No IP networking at
+# all: a Unix socket for requests and netlink to talk to nftables.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectSystem=strict
+ReadWritePaths=/etc/unbound/unbound.conf.d
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

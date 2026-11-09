@@ -1,0 +1,184 @@
+"""
+Enforcer logic. A rule's life: proposed -> (approved with PIN) -> active ->
+(removed with PIN | expired) ; or proposed -> rejected / proposal expired.
+
+The firewall state is RECONCILED from the approved rules every few seconds,
+so it self-heals (e.g. after an nftables restart empties the sets) and
+expiry/schedules don't depend on one-shot timers.
+"""
+import logging
+import threading
+import time
+from contextlib import closing
+
+from .. import db
+from ..untrusted import clean
+from . import rules as R
+from .appliers import SETS, ApplyError, Nft, UnboundRules
+from .pin import PinGuard
+from .store import Store
+
+log = logging.getLogger("dazfire.enforcer")
+
+
+class Refused(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.code = code
+
+
+class Enforcer:
+    def __init__(self, cfg, nft=None, unbound=None, store=None, pin=None):
+        self.cfg = cfg
+        self.store = store or Store(cfg.enf_state_db)
+        self.nft = nft or Nft()
+        self.unbound = unbound or UnboundRules(cfg.enf_unbound_file)
+        self.pin = pin or PinGuard(cfg.enf_pin_file)
+        self.lock = threading.RLock()
+        self.last_reconcile, self.last_error = 0.0, ""
+
+    # ---------------- proposals ----------------
+    def propose(self, intent, source, request_text=""):
+        if source not in ("ai", "manual"):
+            raise Refused("bad source")
+        with self.lock:
+            if len(self.store.by_status("pending")) >= self.cfg.enf_max_pending:
+                raise Refused("too many pending proposals; approve or reject some first", 429)
+            active_cidrs = [p["params"]["cidr"] for p in self._rows("pending", "active")
+                            if p["type"] == "block_ip"]
+            with closing(db.connect_ro(self.cfg.db)) as c:
+                try:
+                    params, minutes, sched, warnings = R.validate(c, intent, self.cfg, active_cidrs)
+                except R.Invalid as e:
+                    self.store.event(None, "proposal_refused", f"{source}: {e}")
+                    self.store.c.commit()
+                    raise Refused(str(e), 422)
+            desc = R.describe(intent["type"], params, minutes, sched)
+            rid = self.store.add(intent["type"], params, minutes, sched, desc, warnings, source,
+                                 clean(request_text, 500))
+            return self.store.public(self.store.get(rid))
+
+    def _rows(self, *statuses):
+        return [self.store.public(r) for r in self.store.by_status(*statuses)]
+
+    def _pending(self, rid):
+        row = self.store.get(rid) if isinstance(rid, int) else None
+        if not row:
+            raise Refused("no such rule", 404)
+        return row
+
+    def approve(self, rid, pin):
+        with self.lock:
+            row = self._pending(rid)
+            if row["status"] != "pending":
+                raise Refused(f"rule is {row['status']}, not pending", 409)
+            ok, msg = self.pin.verify(pin)
+            if not ok:
+                self.store.event(rid, "approve_denied", msg)
+                self.store.c.commit()
+                raise Refused(msg, 403)
+            if len(self.store.by_status("active")) >= self.cfg.enf_max_active:
+                raise Refused("too many active rules", 429)
+            now = time.time()
+            expires = now + row["minutes"] * 60 if row["minutes"] else None
+            self.store.set_status(rid, "active", "approved", "PIN verified", approved=now, expires=expires)
+            self.reconcile()
+            return self.store.public(self.store.get(rid))
+
+    def reject(self, rid):
+        with self.lock:
+            row = self._pending(rid)
+            if row["status"] != "pending":
+                raise Refused(f"rule is {row['status']}, not pending", 409)
+            self.store.set_status(rid, "rejected", "rejected", "", ended=time.time())
+            return {"ok": True}
+
+    def remove(self, rid, pin):
+        with self.lock:
+            row = self._pending(rid)
+            if row["status"] != "active":
+                raise Refused(f"rule is {row['status']}, not active", 409)
+            ok, msg = self.pin.verify(pin)  # relaxing security needs the human too
+            if not ok:
+                self.store.event(rid, "remove_denied", msg)
+                self.store.c.commit()
+                raise Refused(msg, 403)
+            self.store.set_status(rid, "removed", "removed", "PIN verified", ended=time.time())
+            self.reconcile()
+            return {"ok": True}
+
+    # ---------------- reconcile ----------------
+    def desired(self, now=None):
+        now_t = time.time()
+        want = {s: set() for s in SETS}
+        domains, live = set(), {}
+        for r in self._rows("active"):
+            on = (not r["expires"] or r["expires"] > now_t) and R.schedule_active(r["schedule"], now)
+            live[r["id"]] = on
+            if not on:
+                continue
+            if r["type"] == "block_domain":
+                domains.update(r["params"]["domains"])
+            elif r["type"] == "block_ip":
+                want["dz_block_v4"].add(r["params"]["cidr"])
+            else:
+                want[R.NFT_SET[r["type"]]].add(r["params"]["device"]["mac"])
+        return want, domains, live
+
+    def reconcile(self):
+        with self.lock:
+            now = time.time()
+            for r in self.store.by_status("active"):
+                if r["expires"] and r["expires"] <= now:
+                    self.store.set_status(r["id"], "expired", "expired", "duration ended", ended=now)
+            for r in self.store.by_status("pending"):
+                if r["created"] + self.cfg.enf_pending_ttl <= now:
+                    self.store.set_status(r["id"], "expired", "proposal_expired", "not approved in time", ended=now)
+            want, domains, _ = self.desired()
+            errors = []
+            for set_name, elems in want.items():
+                try:
+                    added, removed = self.nft.sync(set_name, elems)
+                    for e in added:
+                        self.store.event(None, "nft_add", f"{set_name} {e}")
+                    for e in removed:
+                        self.store.event(None, "nft_remove", f"{set_name} {e}")
+                except (ApplyError, OSError, ValueError) as e:
+                    errors.append(f"{set_name}: {e}")
+            try:
+                if self.unbound.sync(domains):
+                    self.store.event(None, "dns_rules_applied", ", ".join(sorted(domains)) or "(none)")
+            except (ApplyError, OSError) as e:
+                errors.append(f"dns: {e}")
+            if errors:
+                msg = "; ".join(errors)
+                if msg != self.last_error:
+                    self.store.event(None, "apply_failed", msg)
+                    log.error("reconcile: %s", msg)
+            self.last_error = "; ".join(errors)
+            self.last_reconcile = time.time()
+            self.store.c.commit()
+
+    def loop(self, stop):
+        while not stop.is_set():
+            try:
+                self.reconcile()
+            except Exception:
+                log.exception("reconcile crashed")
+            stop.wait(self.cfg.enf_interval)
+
+    # ---------------- views ----------------
+    def overview(self):
+        with self.lock:
+            _, _, live = self.desired()
+            active = [self.store.public(r, {"enforcing_now": live.get(r["id"], False)})
+                      for r in self.store.by_status("active")]
+            return {
+                "pin_set": self.pin.is_set(),
+                "pending": self._rows("pending"),
+                "active": active,
+                "history": [self.store.public(r) for r in self.store.history()],
+                "events": [dict(e) for e in self.store.events()],
+                "last_reconcile": self.last_reconcile,
+                "last_error": self.last_error,
+            }

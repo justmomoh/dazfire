@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Dazfire Phase 5 installer — seal the encrypted-DNS bypass. Upgrades a working Phase 4.
+# Run on dazfire-fw from inside the unpacked folder:  sudo ./install.sh
+# Safe to re-run. Backups go to /root/dazfire-backup-<timestamp>/
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ $EUID -eq 0 ]] || { echo "Run as root (sudo ./install.sh)"; exit 1; }
+say()  { echo; echo "== $* =="; }
+fail() { echo "ERROR: $*" >&2; exit 1; }
+
+say "Preflight"
+[[ -f /etc/systemd/system/dazfire-enforcer.service ]] || fail "Phase 4 not installed"
+BK="/root/dazfire-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BK"
+cp -a /opt/dazfire /etc/dazfire /etc/nftables.conf "$BK/"
+cp -a /etc/unbound/unbound.conf.d "$BK/unbound.conf.d"
+echo "Backup: $BK"
+LAN_POL=$(sed -n 's/^lan_policy *= *\(log\|block\).*/\1/p' /etc/dazfire/dazfire.conf | tail -1)
+LAN_POL=${LAN_POL:-log}
+echo "LAN DoH policy: $LAN_POL (IoT is always blocked)"
+
+say "Installing Dazfire 0.5 code"
+systemctl stop dazfire-web dazfire-ai dazfire-collector dazfire-enforcer
+rm -rf /opt/dazfire/dazfire /opt/dazfire/tests
+cp -r opt/dazfire/dazfire opt/dazfire/tests /opt/dazfire/
+install -m 0644 patch_nft.py /opt/dazfire/patch_nft.py
+find /opt/dazfire -name '__pycache__' -prune -exec rm -rf {} +
+chown -R root:root /opt/dazfire
+find /opt/dazfire -type d -exec chmod 0755 {} +
+find /opt/dazfire -type f -exec chmod 0644 {} +
+echo "Running tests..."
+( cd /opt/dazfire && python3 -B -W ignore -m unittest discover -s tests -t . 2>&1 | grep -v -E 'INFO|unreachable|^  (IPs|domains)' ) \
+  || { rm -rf /opt/dazfire; cp -a "$BK/dazfire" /opt/dazfire;
+       systemctl start dazfire-collector dazfire-enforcer dazfire-ai dazfire-web;
+       fail "tests failed; previous version restored"; }
+
+say "DoH state directory (root-only: nftables loads a file from here)"
+install -d -m 0755 -o root -g root /etc/dazfire/doh
+[[ -f /etc/dazfire/doh/doh-v4.nft ]] || printf '# Filled by dazfire-doh-update\n' > /etc/dazfire/doh/doh-v4.nft
+chmod 0644 /etc/dazfire/doh/doh-v4.nft
+UF=/etc/unbound/unbound.conf.d/zz-dazfire-doh.conf
+[[ -f "$UF" ]] || printf '# Filled by dazfire-doh-update\nserver:\n    local-zone: "use-application-dns.net." always_nxdomain\n' > "$UF"
+chmod 0644 "$UF"
+
+say "Firewall ruleset (DoH/DoT sets and rules, include file)"
+python3 -B patch_nft.py /etc/nftables.conf /tmp/nftables.phase5 --lan-policy "$LAN_POL"
+nft -c -f /tmp/nftables.phase5 || fail "patched ruleset failed nft -c; nothing changed"
+install -m 0755 /tmp/nftables.phase5 /etc/nftables.conf
+rm -f /tmp/nftables.phase5
+systemctl restart nftables
+echo "  DoH/DoT rules in the forward chain:"
+nft list chain inet filter forward | grep -c 'dz_doh_' | sed 's/^/    rules: /'
+
+say "Commands, services and config"
+install -m 0755 usr/local/sbin/dazfire-doh-update /usr/local/sbin/dazfire-doh-update
+install -m 0755 usr/local/sbin/dazfire-doh-policy /usr/local/sbin/dazfire-doh-policy
+install -m 0755 usr/local/sbin/dazfire-set-pin /usr/local/sbin/dazfire-set-pin
+for u in dazfire-doh-update.service dazfire-doh-update.timer; do
+  install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
+done
+grep -q '^\[doh\]' /etc/dazfire/dazfire.conf || cat >> /etc/dazfire/dazfire.conf <<'EOF'
+
+[doh]
+# Encrypted-DNS bypass protection. IoT is always blocked.
+# lan_policy: log (allow but record) or block. Change with: sudo dazfire-doh-policy lan block
+lan_policy = log
+# Apple iCloud Private Relay also bypasses local DNS (yes = Apple devices see
+# "Private Relay unavailable on this network")
+block_icloud_private_relay = no
+EOF
+systemctl daemon-reload
+systemctl enable --now dazfire-doh-update.timer >/dev/null
+
+say "First list download"
+/usr/local/sbin/dazfire-doh-update || echo "  WARN: update reported errors (built-in resolver list still applies). Re-run: sudo dazfire-doh-update"
+
+say "Restarting Dazfire services"
+systemctl start dazfire-collector dazfire-enforcer dazfire-ai
+sleep 2
+systemctl start dazfire-web
+
+say "Status"
+for s in nftables unbound dazfire-collector dazfire-enforcer dazfire-ai dazfire-web dazfire-doh-update.timer; do
+  printf '  %-26s %s\n' "$s" "$(systemctl is-active "$s")"
+done
+/usr/local/sbin/dazfire-doh-policy | sed 's/^/  /'
+echo -n "  Firefox canary (should be NXDOMAIN): "
+dig +short +comments @127.0.0.1 use-application-dns.net | grep -o 'status: [A-Z]*' || true
+python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); import dazfire; print('  version', dazfire.__version__)"
+echo
+echo "Done. Reload the dashboard (Ctrl+F5): new tiles show DoH protection and blocked bypass attempts."

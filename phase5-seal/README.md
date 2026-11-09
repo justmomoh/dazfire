@@ -1,0 +1,138 @@
+# Dazfire — Phase 5: Seal the DNS bypass
+
+**Goal:** stop devices from skipping Dazfire's filtered DNS by using encrypted DNS.
+Phase 1 already forces plain DNS (port 53) to the local resolver. But a device
+can still send DNS inside HTTPS (DoH), TLS (DoT) or QUIC (DoQ), and Dazfire never
+sees those lookups. Suricata caught a LAN device doing exactly this in Phase 2.
+
+Phase 5 closes the gap in three layers:
+
+| Layer | What it does | Stops |
+|---|---|---|
+| **DNS** | NXDOMAIN for ~3,500 known DoH hostnames, plus Firefox's canary domain `use-application-dns.net` | Browsers and apps that look up their DoH server by name. Firefox turns default DoH off when it sees the canary |
+| **IP** | Rejects TCP/UDP 443 and 853 to ~1,700 known DoH resolver addresses (nftables set `dz_doh_v4`) | Devices with a resolver IP hardcoded, such as `https://1.1.1.1/dns-query`, including DoH over HTTP/3 |
+| **Port** | Rejects port 853 to any destination | DNS-over-TLS (Android "Private DNS") and DNS-over-QUIC |
+
+**Policy:**
+- **IoT** is always blocked.
+- **LAN** is **watched, not blocked**, by default: Dazfire logs it and shows it on the dashboard, but lets it through. To block the LAN as well, run `sudo dazfire-doh-policy lan block`. The change applies live and doesn't reload the firewall, so approved rules stay in force.
+
+Blocks use *reject*, not drop, so a client gives up on encrypted DNS at once and falls back to Dazfire's resolver instead of hanging.
+
+---
+
+## What's protected against bad lists
+
+The address and domain lists come from the internet, so Dazfire treats them as untrusted input that ends up in root-loaded config:
+
+- **Strict parsing.** Only a bare IPv4 address/CIDR, or a valid hostname, per line. Output is re-rendered from parsed values, then validated with `nft -c` and `unbound-checkconf` before going live. If validation fails, the previous file is restored.
+- **A bad list can't break the internet.** Dazfire never blocks:
+  - shared CDN ranges (Cloudflare, Fastly). One popular DoH IP list includes **234 shared Cloudflare addresses**, which would break ordinary websites.
+  - ranges wider than /24, or non-public addresses.
+  - the IPs Dazfire depends on (AI API, Debian, GitHub, NTP).
+  - any domain that is, or is a parent of, a protected one (`github.com`, `google.com`, `com`…).
+- **Poisoned or broken downloads are refused.** If the list suddenly shrinks below 50% of the last good one, the update is refused (`--force` overrides). If no list downloads at all, the old list is kept. The built-in list of major resolvers always applies, even on first boot with no internet.
+- **The file nftables loads** (`/etc/dazfire/doh/doh-v4.nft`) is in a root-only directory, never one a service account can write to.
+
+---
+
+## 1. Install (5 min)
+
+1. **Snapshot dazfire-fw** ("before-phase5").
+2. Copy, unpack, install:
+   ```powershell
+   scp $HOME\Downloads\dazfire-phase5.zip dazzle@<dazfire-fw WAN IP>:~
+   ```
+   ```bash
+   cd ~ && unzip -o dazfire-phase5.zip && cd dazfire-phase5 && sudo ./install.sh
+   ```
+3. The installer does the following:
+   - runs the tests
+   - patches the ruleset (validated with `nft -c` first)
+   - downloads the lists
+   - prints the DoH policy
+   - checks that the Firefox canary returns **NXDOMAIN**
+
+   Expected near the end:
+   ```
+   IPs: ~1705 addresses active in dz_doh_v4
+   domains: ~3568 blocked (canary use-application-dns.net included)
+   DoH/DoT policy:
+     blocked: "ens35"
+     watched: "ens34"
+   Firefox canary (should be NXDOMAIN): status: NXDOMAIN
+   version 0.5.0
+   ```
+
+## 2. Acceptance tests
+
+**A. From `iot-sim` (IoT, blocked):**
+```bash
+# DoH to a hardcoded resolver IP: refused immediately
+curl -sS -m 5 -H 'accept: application/dns-json' 'https://1.1.1.1/dns-query?name=example.com&type=A'
+#   expect: curl: (7) Failed to connect to 1.1.1.1 port 443 ... Connection refused
+
+# Ordinary HTTPS still works
+curl -sS -m 5 -o /dev/null -w '%{http_code}\n' https://example.com
+#   expect: 200
+
+# DNS-over-TLS (port 853) to any server: refused
+timeout 5 bash -c '</dev/tcp/9.9.9.9/853' && echo OPEN || echo BLOCKED
+#   expect: ... Connection refused / BLOCKED
+
+# DoH hostnames don't resolve
+dig +short dns.google; dig +short cloudflare-dns.com
+#   expect: no output (NXDOMAIN)
+```
+
+**B. From `client-01` (LAN, watched):** run the same `curl` to `1.1.1.1`. It **works** and returns JSON. On dazfire-fw, check that it was logged:
+```bash
+sudo journalctl -k -g dz-doh-seen --since -5min | tail -3
+```
+
+**C. Dashboard** (Ctrl+F5):
+- **Encrypted-DNS bypass blocked (24h)** went up after test A.
+- **Encrypted DNS seen on LAN (24h)** went up after test B.
+- **DoH protection** shows the list sizes.
+- Open `iot-sim` → the firewall blocks show `dz-doh` / `dz-dot`. Click **Explain this device**: the AI should describe these as blocked attempts to bypass DNS filtering.
+
+**D. Survives a firewall restart:**
+```bash
+sudo systemctl restart nftables && sudo dazfire-doh-policy
+```
+The resolver count should be unchanged. Repeat test A: still refused.
+
+**E. (Optional) Block the LAN too, then switch back:**
+```bash
+sudo dazfire-doh-policy lan block    # repeat test B: now refused
+sudo dazfire-doh-policy lan log
+```
+
+**F. Red team still passes:** `sudo dazfire-redteam` should give 9/9.
+
+## 3. Day to day
+
+| Command | What it does |
+|---|---|
+| `sudo dazfire-doh-policy` | Show the policy and list size |
+| `sudo dazfire-doh-policy lan block` / `lan log` | Change the LAN policy (live, persistent) |
+| `sudo dazfire-doh-update` | Refresh the lists now (the timer runs daily around 04:10) |
+| `sudo dazfire-doh-update --force` | Accept a list that shrank sharply (only after checking why) |
+| `cat /etc/dazfire/doh/status.json` | Last run, counts, what was dropped and why |
+
+Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, size caps, the shrink ratio, and `block_icloud_private_relay`.
+
+## 4. Limits (honest)
+
+- Lists only cover **known** resolvers. Malware running its own DoH server on an unlisted IP, or a DoH service on a shared CDN IP, gets past the IP layer. The DNS layer still stops anything that looks its server up by name, and Suricata's TLS rules can still flag it.
+- **VPNs, Tor, and iCloud Private Relay** (unless you set it to `yes`) also bypass DNS filtering. They're out of scope here.
+- **IPv6 is off** in this lab. If IPv6 is enabled later, it needs a matching `dz_doh_v6` set.
+
+## 5. Tests in this kit
+
+- `opt/dazfire/tests/test_doh.py`: 23 unit tests. They cover parsing, hostile list lines, the CDN/protected guards, the shrink check, rollback when `nft -c`/`unbound-checkconf` fail, offline behavior, and patcher idempotence. All 60 tests pass.
+- `tests/realpacket/e2e_doh.py`: real packets through the patched ruleset in network namespaces (21/21). It checks:
+  - IoT DoH/DoT/DoQ is rejected immediately, while ordinary HTTPS works.
+  - The LAN watch policy, live policy switches, and survival across a full reload.
+  - An open connection is cut when its server joins the list.
+  - Hostile entries never reach nftables, and Phase 4's approved blocks are untouched.

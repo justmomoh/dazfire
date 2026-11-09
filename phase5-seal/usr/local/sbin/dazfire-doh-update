@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Refresh Dazfire's DoH/DoT bypass protection (resolver IPs + DoH hostnames).
+
+Runs daily from dazfire-doh-update.timer. Safe to run by hand:
+    sudo dazfire-doh-update            # normal update
+    sudo dazfire-doh-update --force    # accept a list that shrank sharply
+"""
+import os
+import sys
+
+sys.path.insert(0, "/opt/dazfire")
+from dazfire.config import Config  # noqa: E402
+from dazfire.doh import Updater    # noqa: E402
+
+if os.geteuid() != 0:
+    sys.exit("Run as root: sudo dazfire-doh-update")
+os.umask(0o022)
+cfg = Config()
+os.makedirs(cfg.doh_state_dir, mode=0o755, exist_ok=True)
+print("Dazfire DoH/DoT protection update")
+ok = Updater(cfg).update(force="--force" in sys.argv[1:])
+print("OK" if ok else "Finished with errors (previous working lists kept where needed)")
+sys.exit(0 if ok else 1)

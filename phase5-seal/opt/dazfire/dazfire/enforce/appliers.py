@@ -1,0 +1,112 @@
+"""
+Appliers: the code that actually touches nftables and Unbound.
+Commands are argument lists (never a shell), and every element was validated
+in rules.py before it gets here, so nothing user- or AI-supplied is parsed
+as nft syntax.
+"""
+import ipaddress
+import json
+import os
+import subprocess
+import tempfile
+
+SETS = ("dz_quarantine", "dz_noinet", "dz_block_v4")
+
+
+class ApplyError(Exception):
+    pass
+
+
+def _norm(set_name, elem):
+    if set_name == "dz_block_v4":
+        return ipaddress.ip_network(elem, strict=False).with_prefixlen
+    return elem.lower()
+
+
+class Nft:
+    def __init__(self, family="inet", table="filter", binary=("nft",)):
+        self.family, self.table = family, table
+        self.cmd = [binary] if isinstance(binary, str) else list(binary)
+
+    def _run(self, *args):
+        r = subprocess.run([*self.cmd, *args], capture_output=True, text=True, timeout=20)
+        if r.returncode != 0:
+            raise ApplyError((r.stderr or r.stdout).strip()[:300])
+        return r.stdout
+
+    def list(self, set_name):
+        data = json.loads(self._run("-j", "list", "set", self.family, self.table, set_name))
+        out = set()
+        for item in data.get("nftables", []):
+            for e in (item.get("set") or {}).get("elem", []) or []:
+                if isinstance(e, str):
+                    out.add(_norm(set_name, e))
+                elif isinstance(e, dict) and "prefix" in e:
+                    out.add(_norm(set_name, f"{e['prefix']['addr']}/{e['prefix']['len']}"))
+                elif isinstance(e, dict) and "elem" in e:  # element with metadata
+                    v = e["elem"].get("val")
+                    if isinstance(v, str):
+                        out.add(_norm(set_name, v))
+        return out
+
+    def add(self, set_name, elem):
+        self._run("add", "element", self.family, self.table, set_name, "{ " + elem + " }")
+
+    def delete(self, set_name, elem):
+        self._run("delete", "element", self.family, self.table, set_name, "{ " + elem + " }")
+
+    def sync(self, set_name, desired):
+        """Make the set contain exactly `desired`. Returns (added, removed)."""
+        desired = {_norm(set_name, e) for e in desired}
+        actual = self.list(set_name)
+        added, removed = sorted(desired - actual), sorted(actual - desired)
+        for e in removed:
+            self.delete(set_name, e)
+        for e in added:
+            self.add(set_name, e)
+        return added, removed
+
+
+class UnboundRules:
+    """Dazfire-managed Unbound include file of approved domain blocks."""
+
+    def __init__(self, path, checkconf="unbound-checkconf", restart=("systemctl", "restart", "unbound")):
+        self.path, self.checkconf, self.restart = path, checkconf, restart
+
+    @staticmethod
+    def render(domains):
+        lines = ["# Managed by dazfire-enforcer (approved rules). Do not edit.", "server:"]
+        lines += [f'    local-zone: "{d}." always_nxdomain' for d in sorted(domains)]
+        return "\n".join(lines) + "\n"
+
+    def current(self):
+        try:
+            with open(self.path) as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def sync(self, domains):
+        """Rewrite + reload only if the domain set changed. Returns True if changed."""
+        text = self.render(domains)
+        old = self.current()
+        if text == old:
+            return False
+        d = os.path.dirname(self.path)
+        fd, tmp = tempfile.mkstemp(prefix=".dazfire-rules-", dir=d)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, self.path)
+        r = subprocess.run([self.checkconf], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:  # roll back to the last good file
+            if old is None:
+                os.remove(self.path)
+            else:
+                with open(self.path, "w") as f:
+                    f.write(old)
+            raise ApplyError("unbound-checkconf rejected the rules: " + (r.stderr or r.stdout)[:200])
+        r = subprocess.run(list(self.restart), capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise ApplyError("could not restart unbound: " + (r.stderr or r.stdout)[:200])
+        return True

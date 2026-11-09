@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Dazfire DoH/DoT bypass list update
+
+[Timer]
+OnCalendar=*-*-* 04:10
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

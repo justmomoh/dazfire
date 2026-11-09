@@ -1,0 +1,306 @@
+"""
+Dazfire collector: ingests DHCP leases, Zeek logs, Suricata alerts and
+firewall drops into SQLite, and maintains the device inventory.
+
+Runs as root (it must read root-only logs) but with no network access and a
+read-only filesystem except /var/lib/dazfire (see dazfire-collector.service).
+Everything it reads is treated as untrusted input.
+"""
+import csv
+import io
+import json
+import logging
+import os
+import signal
+import subprocess
+import time
+from datetime import datetime
+
+from . import db
+from .config import Config
+from .tail import FileTailer
+from .untrusted import clean, hostname_flags
+
+log = logging.getLogger("dazfire.collector")
+MAX_LINE = 64 * 1024  # ignore absurdly long log lines
+
+
+def _int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _float(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _mac(v):
+    v = clean(v, 17).lower()
+    parts = v.split(":")
+    if len(parts) == 6 and all(len(p) == 2 and all(c in "0123456789abcdef" for c in p) for p in parts):
+        return v
+    return None
+
+
+def _json(line):
+    if len(line) > MAX_LINE:
+        return None
+    try:
+        obj = json.loads(line)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _iso_ts(s):
+    """Suricata timestamp, e.g. 2026-11-08T13:46:27.123456-0500 -> epoch."""
+    try:
+        return datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+    except (TypeError, ValueError):
+        return time.time()
+
+
+class Collector:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.conn = db.connect_rw(cfg.db)
+        z = cfg.zeek_logs
+        self.t_conn = FileTailer(self.conn, os.path.join(z, "conn.log"), "zeek_conn")
+        self.t_dns = FileTailer(self.conn, os.path.join(z, "dns.log"), "zeek_dns")
+        self.t_eve = FileTailer(self.conn, cfg.suricata_eve, "suricata_eve")
+        self.last_retention = 0.0
+        self.running = True
+        # Remove any "device" that is really one of Dazfire's own interfaces
+        self.conn.executemany("DELETE FROM devices WHERE mac=?", [(m,) for m in cfg.router_macs])
+        self.conn.commit()
+
+    # ---------------- helpers ----------------
+    def _device_mac(self, value):
+        """A MAC that can belong to a device (never one of the router's own)."""
+        m = _mac(value)
+        return None if (m is None or m in self.cfg.router_macs) else m
+
+    def _seen_twice(self, table, cid, ts, extra_sql="", extra=()):
+        """Traffic between LAN and IoT crosses BOTH monitored interfaces, so Zeek
+        and Suricata each record it twice. Same community-id within 2 s = duplicate."""
+        if not cid:
+            return False
+        row = self.conn.execute(
+            f"SELECT 1 FROM {table} WHERE community_id=? AND ABS(ts-?)<2 {extra_sql} LIMIT 1",
+            (cid, ts, *extra),
+        ).fetchone()
+        return row is not None
+
+    # ---------------- devices ----------------
+    def _ip_to_mac(self, ip):
+        row = self.conn.execute(
+            "SELECT mac FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1", (ip,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def _upsert_device(self, mac, ip, ts, hostname=None, flags=None, lease_expire=None):
+        seg = self.cfg.segment(ip)
+        if not mac or not seg or mac in self.cfg.router_macs:
+            return
+        self.conn.execute(
+            """INSERT INTO devices(mac, ip, hostname, hostname_flags, segment,
+                                   first_seen, last_seen, lease_expire)
+               VALUES(?,?,?,?,?,?,?,?)
+               ON CONFLICT(mac) DO UPDATE SET
+                 ip=excluded.ip, segment=excluded.segment,
+                 hostname=COALESCE(excluded.hostname, devices.hostname),
+                 hostname_flags=COALESCE(excluded.hostname_flags, devices.hostname_flags),
+                 lease_expire=COALESCE(excluded.lease_expire, devices.lease_expire),
+                 last_seen=MAX(devices.last_seen, excluded.last_seen)""",
+            (mac, ip, hostname, flags, seg, ts, ts, lease_expire),
+        )
+
+    # ---------------- Kea DHCP leases ----------------
+    def ingest_leases(self):
+        """Kea memfile CSV: append-only, last row per address wins."""
+        latest = {}
+        for path in (self.cfg.kea_leases + ".2", self.cfg.kea_leases):
+            try:
+                with open(path, newline="", encoding="utf-8", errors="replace") as f:
+                    data = f.read(8 * 1024 * 1024)
+            except OSError:
+                continue
+            for row in csv.DictReader(io.StringIO(data)):
+                addr = row.get("address")
+                if addr:
+                    latest[addr] = row
+        now = time.time()
+        for addr, row in latest.items():
+            mac = _mac(row.get("hwaddr"))
+            expire = _float(row.get("expire"))
+            if not mac or row.get("state") not in ("0", None):  # 0 = default/active
+                continue
+            raw_host = (row.get("hostname") or "").replace("&#x2c", ",")
+            host = clean(raw_host, 64).rstrip(".") or None
+            flags = ",".join(hostname_flags(raw_host)) if raw_host else None
+            seen = now if (expire and expire > now) else (expire or now)
+            self._upsert_device(mac, addr, seen, host, flags, expire)
+
+    # ---------------- Zeek ----------------
+    def ingest_zeek_conn(self):
+        for line in self.t_conn.lines():
+            r = _json(line)
+            if not r:
+                continue
+            ts = _float(r.get("ts")) or time.time()
+            cid = clean(r.get("community_id"), 64)
+            if self._seen_twice("flows", cid, ts):
+                continue
+            src, dst = clean(r.get("id.orig_h"), 45), clean(r.get("id.resp_h"), 45)
+            mac = self._device_mac(r.get("orig_l2_addr")) or self._ip_to_mac(src)
+            ob, rb = _int(r.get("orig_bytes")) or 0, _int(r.get("resp_bytes")) or 0
+            self.conn.execute(
+                """INSERT INTO flows(ts, community_id, mac, src_ip, src_port, dst_ip, dst_port,
+                                     proto, service, duration, orig_bytes, resp_bytes, conn_state)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (ts, cid, mac, src, _int(r.get("id.orig_p")),
+                 dst, _int(r.get("id.resp_p")), clean(r.get("proto"), 8),
+                 clean(r.get("service"), 32), _float(r.get("duration")), ob, rb,
+                 clean(r.get("conn_state"), 8)),
+            )
+            if src not in self.cfg.router_ips and self.cfg.segment(src) and mac:
+                self._upsert_device(mac, src, ts)
+                self.conn.execute(
+                    "UPDATE devices SET bytes_out=bytes_out+?, bytes_in=bytes_in+?, flows=flows+1 WHERE mac=?",
+                    (ob, rb, mac),
+                )
+
+    def ingest_zeek_dns(self):
+        for line in self.t_dns.lines():
+            r = _json(line)
+            if not r or not r.get("query"):
+                continue
+            q = clean(r.get("query"), 255).lower().rstrip(".")
+            # "ads.example.com.lan.dazfire.home": the client's resolver retrying a
+            # failed (usually blocked) lookup with our search domain. Not a real query.
+            if any(q.endswith(sd) and "." in q[: -len(sd)] for sd in self.cfg.search_domains):
+                continue
+            answers = r.get("answers") or []
+            if not isinstance(answers, list):
+                answers = [answers]
+            self.conn.execute(
+                "INSERT INTO dns(ts, src_ip, query, qtype, rcode, answers) VALUES(?,?,?,?,?,?)",
+                (_float(r.get("ts")) or time.time(), clean(r.get("id.orig_h"), 45),
+                 q, clean(r.get("qtype_name"), 16),
+                 clean(r.get("rcode_name"), 16), clean(" ".join(map(str, answers)), 512)),
+            )
+
+    # ---------------- Suricata ----------------
+    def ingest_suricata(self):
+        for line in self.t_eve.lines():
+            r = _json(line)
+            if not r or r.get("event_type") != "alert":
+                continue
+            a = r.get("alert") if isinstance(r.get("alert"), dict) else {}
+            ts, cid, sid = _iso_ts(r.get("timestamp")), clean(r.get("community_id"), 64), _int(a.get("signature_id"))
+            if self._seen_twice("alerts", cid, ts, "AND signature_id=?", (sid,)):
+                continue
+            self.conn.execute(
+                """INSERT INTO alerts(ts, community_id, iface, src_ip, src_port, dst_ip, dst_port,
+                                      proto, signature_id, signature, category, severity, action)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (ts, cid,
+                 clean(r.get("in_iface"), 16), clean(r.get("src_ip"), 45), _int(r.get("src_port")),
+                 clean(r.get("dest_ip"), 45), _int(r.get("dest_port")), clean(r.get("proto"), 8),
+                 sid, clean(a.get("signature"), 256),
+                 clean(a.get("category"), 128), _int(a.get("severity")), clean(a.get("action"), 16)),
+            )
+
+    # ---------------- nftables drops (kernel journal) ----------------
+    def ingest_journal(self):
+        cursor = db.get_state(self.conn, "journal_cursor")
+        cmd = ["journalctl", "-k", "-o", "json", "--no-pager", "-g", "^dz-"]
+        cmd += ["--after-cursor", cursor] if cursor else ["--since", "-1h"]
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warning("journalctl failed: %s", e)
+            return
+        if res.returncode not in (0, 1):  # 1 = no matches
+            log.warning("journalctl rc=%s %s", res.returncode, res.stderr[:200])
+            if cursor:
+                db.set_state(self.conn, "journal_cursor", "")
+            return
+        last = None
+        for line in res.stdout.splitlines():
+            e = _json(line)
+            if not e:
+                continue
+            last = e.get("__CURSOR") or last
+            msg = e.get("MESSAGE")
+            if isinstance(msg, list):  # journald encodes non-UTF8 as byte arrays
+                msg = bytes(b & 0xFF for b in msg if isinstance(b, int)).decode("utf-8", "replace")
+            if not isinstance(msg, str) or not msg.startswith("dz-"):
+                continue
+            tokens = msg.split()
+            kv = dict(t.split("=", 1) for t in tokens[1:] if "=" in t)
+            raw_mac = kv.get("MAC", "")
+            src_mac = self._device_mac(raw_mac[18:35]) if len(raw_mac) >= 35 else None  # dst(6) src(6) type
+            ts = (_int(e.get("__REALTIME_TIMESTAMP")) or int(time.time() * 1e6)) / 1e6
+            self.conn.execute(
+                """INSERT INTO fw_events(ts, prefix, in_if, out_if, mac, src_ip, dst_ip, proto, dst_port)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (ts, clean(tokens[0], 32), clean(kv.get("IN"), 16), clean(kv.get("OUT"), 16), src_mac,
+                 clean(kv.get("SRC"), 45), clean(kv.get("DST"), 45), clean(kv.get("PROTO"), 8),
+                 _int(kv.get("DPT"))),
+            )
+        if last:
+            db.set_state(self.conn, "journal_cursor", last)
+
+    # ---------------- housekeeping ----------------
+    def retention(self):
+        now = time.time()
+        if now - self.last_retention < 3600:
+            return
+        r = self.cfg.retention
+        for table, days in (("flows", r["flows_days"]), ("dns", r["dns_days"]),
+                            ("alerts", r["alerts_days"]), ("fw_events", r["fw_days"])):
+            self.conn.execute(f"DELETE FROM {table} WHERE ts < ?", (now - days * 86400,))
+        self.conn.commit()
+        self.last_retention = now
+
+    def step(self):
+        for name, fn in (("leases", self.ingest_leases), ("zeek_conn", self.ingest_zeek_conn),
+                         ("zeek_dns", self.ingest_zeek_dns), ("suricata", self.ingest_suricata)):
+            try:
+                fn()
+                self.conn.commit()
+            except Exception:  # one bad source must not stop the others
+                self.conn.rollback()
+                log.exception("ingest %s failed", name)
+        if self.cfg.journal:
+            try:
+                self.ingest_journal()
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                log.exception("ingest journal failed")
+        self.retention()
+
+    def run(self):
+        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "running", False))
+        log.info("collector started (db=%s)", self.cfg.db)
+        while self.running:
+            self.step()
+            time.sleep(self.cfg.interval)
+        self.conn.close()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    os.umask(0o027)  # db readable by group 'dazfire' (dir is setgid), nobody else
+    Collector(Config()).run()
+
+
+if __name__ == "__main__":
+    main()
