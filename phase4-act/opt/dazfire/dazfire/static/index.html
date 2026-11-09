@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dazfire</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="logo"></span>Dazfire <small>Phase 4 · act, with approval</small></div>
+    <div id="updated" class="muted">loading…</div>
+  </header>
+
+  <main>
+    <section class="tiles" id="tiles"></section>
+
+    <section class="card ask">
+      <h2>Ask Dazfire</h2>
+      <p class="hint">Questions about your network, answered by AI from Dazfire's data. The AI can explain and suggest, but it can't change anything.</p>
+      <form id="ask-form" class="ask-row">
+        <input id="ask-input" maxlength="500" autocomplete="off"
+               placeholder="e.g. Is anything on my network behaving suspiciously today?">
+        <button type="submit" id="ask-btn">Ask</button>
+      </form>
+    </section>
+
+    <section class="card" id="rules">
+      <h2>Firewall rules</h2>
+      <p class="hint">Tell Dazfire what to block. The AI drafts proposals, Dazfire checks them, and nothing changes until you approve with your PIN. Dazfire can only add restrictions; removing one also needs your PIN.</p>
+      <form id="rule-form" class="ask-row">
+        <input id="rule-input" maxlength="500" autocomplete="off"
+               placeholder="e.g. Block internet for iot-sim every night from 21:00 to 07:00">
+        <button type="submit" id="rule-btn">Propose</button>
+      </form>
+      <div id="rule-ai"></div>
+      <div id="pin-status"></div>
+      <h3>Waiting for your approval</h3>
+      <div id="rules-pending"></div>
+      <h3>Active rules</h3>
+      <div id="rules-active"></div>
+      <details class="history"><summary>History</summary><div id="rules-history"></div></details>
+    </section>
+
+    <section class="card hidden" id="ai-panel">
+      <div class="ai-head"><h2 id="ai-title">AI analysis</h2><button type="button" class="ghost" id="ai-close">Close</button></div>
+      <div id="ai-body"></div>
+    </section>
+
+    <section class="card">
+      <h2>Devices</h2>
+      <p class="hint">Hostnames are chosen by the device itself, so treat them as untrusted. Odd ones are flagged. Click a row for details.</p>
+      <table id="devices"><thead><tr>
+        <th>Segment</th><th>IP</th><th>Hostname</th><th>MAC</th><th>Flows</th><th>Sent</th><th>Received</th><th>First seen</th><th>Last seen</th>
+      </tr></thead><tbody></tbody></table>
+    </section>
+
+    <section class="card hidden" id="detail">
+      <div class="ai-head"><h2 id="detail-title">Device</h2><div class="btns"><button type="button" class="ghost" id="dev-noinet">Block internet…</button><button type="button" class="ghost" id="dev-quarantine">Quarantine…</button><button type="button" id="explain-device">Explain this device</button></div></div>
+      <div class="grid2">
+        <div><h3>Top destinations (24h)</h3><table id="d-dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Flows</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>DNS lookups (24h)</h3><table id="d-dns"><thead><tr><th>Query</th><th>Result</th><th>Count</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>IDS alerts</h3><table id="d-alerts"><thead><tr><th>Time</th><th>Signature</th><th>Sev</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>Blocked by firewall</h3><table id="d-fw"><thead><tr><th>Time</th><th>Rule</th><th>Destination</th><th>Proto</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </section>
+
+    <div class="grid2">
+      <section class="card">
+        <h2>IDS alerts (Suricata)</h2>
+        <table id="alerts"><thead><tr><th>Time</th><th>Sev</th><th>Signature</th><th>Source</th><th>Destination</th><th></th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <h2>Firewall blocks</h2>
+        <table id="fw"><thead><tr><th>Time</th><th>Rule</th><th>From</th><th>To</th><th>Proto</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <h2>Top DNS lookups (24h)</h2>
+        <table id="dns"><thead><tr><th>Query</th><th>Count</th><th>NXDOMAIN</th><th>Clients</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="card">
+        <h2>Top internet destinations (24h)</h2>
+        <table id="dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Devices</th><th>Bytes</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

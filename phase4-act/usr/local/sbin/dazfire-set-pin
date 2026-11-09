@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Set the PIN required to approve or remove Dazfire firewall rules.
+# Stored as a salted PBKDF2-SHA256 hash in a root-only file. Usage: sudo dazfire-set-pin
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-set-pin"; exit 1; }
+PINFILE=/etc/dazfire/approval.pin
+# Re-ask until valid (found in testing: a 4-digit PIN was rejected and the
+# installer moved on, leaving no PIN set)
+for _ in 1 2 3; do
+  read -rsp "New approval PIN (at least 6 characters, input hidden): " P1; echo
+  if (( ${#P1} < 6 || ${#P1} > 64 )); then
+    echo "  That was ${#P1} characters. The PIN must be 6-64 characters. Try again."; continue
+  fi
+  read -rsp "Repeat PIN: " P2; echo
+  [[ "$P1" == "$P2" ]] && break
+  echo "  PINs don't match. Try again."
+  P1=""
+done
+(( ${#P1} >= 6 )) || { echo "No valid PIN after 3 tries. Nothing changed. Run: sudo dazfire-set-pin"; exit 1; }
+umask 077
+# PIN goes to python on stdin (never on a command line, where 'ps' could show it)
+printf '%s' "$P1" | PYTHONPATH=/opt/dazfire python3 -B -c \
+  'import sys; from dazfire.enforce.pin import make_hash; print(make_hash(sys.stdin.read()))' > "$PINFILE.new"
+unset P1 P2
+chown root:root "$PINFILE.new"; chmod 0600 "$PINFILE.new"
+mv -f "$PINFILE.new" "$PINFILE"
+echo "Approval PIN saved ($PINFILE, root-only)."
