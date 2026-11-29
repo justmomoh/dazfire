@@ -62,7 +62,8 @@ function fill(tableSel, rows, emptyText) {
   });
 }
 
-function segBadge(seg) { return el("span", seg || "?", "seg " + (seg || "")); }
+const ZONE_NAMES = { lan: "Trusted", iot: "Untrusted" };
+function segBadge(seg) { return el("span", ZONE_NAMES[seg] || seg || "?", "seg " + (seg || "")); }
 
 function hostCell(name, flags) {
   const span = el("span");

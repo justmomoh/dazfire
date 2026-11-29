@@ -1,0 +1,4 @@
+# Append to /etc/dhcp/dhclient.conf
+# Keeps the WAN DHCP lease from overwriting resolv.conf, so the
+# firewall itself also resolves through Unbound.
+supersede domain-name-servers 127.0.0.1;

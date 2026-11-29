@@ -107,7 +107,7 @@ def validate(conn, intent, cfg, active_cidrs=()):
         dev = _device(conn, intent.get("mac"), cfg.router_macs)
         params = {"device": dev}
         if dev["segment"] == "lan":
-            warnings.append("This targets a TRUSTED LAN device. Make sure it isn't the computer you're using now.")
+            warnings.append("This targets a device in the TRUSTED zone. Make sure it isn't the computer you're using now.")
     elif t == "block_domain":
         raw = intent.get("domains")
         if isinstance(raw, str):
@@ -145,12 +145,15 @@ def _days_text(days):
     return "on " + ", ".join(d.capitalize() for d in days)
 
 
+ZONE_NAMES = {"lan": "TRUSTED", "iot": "UNTRUSTED"}
+
+
 def describe(rtype, params, minutes, sched):
     """The words the human approves. Built from validated data only."""
     if rtype in ("quarantine_device", "block_device_internet"):
         d = params["device"]
         who = (f'"{d["hostname"]}" (device-supplied name) ' if d["hostname"] else "unnamed device ") + \
-              f'at {d["ip"]}, MAC {d["mac"]}, {d["segment"].upper()} segment'
+              f'at {d["ip"]}, MAC {d["mac"]}, {ZONE_NAMES.get(d["segment"], d["segment"].upper())} zone'
         what = (f"Quarantine {who}: drop ALL of its traffic through Dazfire, including existing connections"
                 if rtype == "quarantine_device" else
                 f"Block internet access for {who}; local network traffic still allowed")

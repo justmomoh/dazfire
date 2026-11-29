@@ -42,8 +42,10 @@ def _device_by_ip(c, ip):
 
 
 NOTES = {
-    "segments": "lan = trusted devices (10.10.10.0/24); iot = untrusted smart devices (10.10.30.0/24), "
-                "which the firewall blocks from starting connections to the LAN.",
+    "segments": "lan = the Trusted zone (10.10.10.0/24: computers and phones); iot = the Untrusted zone "
+                "(10.10.30.0/24: cameras, sensors, TVs, consoles), which the firewall blocks from starting "
+                "connections to the Trusted zone. A separate Guest zone (10.10.40.0/24) is internet-only "
+                "and is not inventoried.",
     "nxdomain": "NXDOMAIN usually means Dazfire's DNS blocklist blocked an ad/tracker/malware domain.",
     "firewall_rules": {
         "dz-doh": "blocked: encrypted DNS (DNS-over-HTTPS) to a known public resolver, which would bypass Dazfire's DNS filtering",

@@ -36,9 +36,10 @@ Each phase is a self-contained kit with an idempotent installer, a runbook (its 
 | [`phase3-explain/`](phase3-explain/) | 3. Explain | AI analyst service, layered prompt-injection defenses, spend limits, red-team suite |
 | [`phase4-act/`](phase4-act/) | 4. Act | AI rule drafting, root enforcer with PIN approval, schedules, expiry, reconciliation, real-packet tests |
 | [`phase5-seal/`](phase5-seal/) | 5. Seal | Encrypted-DNS bypass protection: DoH resolver IP set, DoH hostname blocks, Firefox canary, DoT/DoQ port block, guarded list updater |
+| [`hardware/`](hardware/) | Hardware | Lenovo P340 Tiny + Linksys WRT3200ACM: Trusted/Untrusted/Guest zones over a VLAN trunk, management port, OpenWrt AP setup, 44-check real-packet test |
 | [`docs/`](docs/) | | Write-up, architecture diagram, red-team reports |
 
-`phase5-seal/` holds the latest version of all Python code (v0.5.0). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
+`phase5-seal/` holds the latest version of all Python code (v0.5.1). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
 
 ## Running the tests
 

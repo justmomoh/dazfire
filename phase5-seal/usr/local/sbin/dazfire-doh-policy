@@ -17,9 +17,16 @@ show() {
 if [[ $# -eq 0 ]]; then show; exit 0; fi
 [[ $# -eq 2 && $1 == lan && ( $2 == block || $2 == log ) ]] || { echo "Usage: dazfire-doh-policy [lan block|log]"; exit 2; }
 POL=$2
-LAN=$(python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); from dazfire.config import Config; print(Config().cp['network']['lan_if'])")
-IOT=$(python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); from dazfire.config import Config; print(Config().cp['network']['iot_if'])")
-[[ $LAN =~ ^[a-zA-Z0-9._-]{1,15}$ && $IOT =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "bad interface names in $CONF"; exit 1; }
+LAN=$(sed -nE 's/^define LAN *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
+IOT=$(sed -nE 's/^define IOT *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
+[[ $LAN =~ ^[a-zA-Z0-9._-]{1,15}$ && $IOT =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "could not read LAN/IOT interface names from /etc/nftables.conf"; exit 1; }
+# Hardware edition: the Guest zone is always blocked too
+GUEST=$(sed -nE 's/^define GUEST *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
+ALWAYS="\"$IOT\""
+if [[ -n $GUEST ]]; then
+  [[ $GUEST =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "bad GUEST interface name in /etc/nftables.conf"; exit 1; }
+  ALWAYS="\"$IOT\", \"$GUEST\""
+fi
 
 # 1. persistent ruleset (validated before it replaces the live file)
 python3 -B /opt/dazfire/patch_nft.py /etc/nftables.conf /tmp/nftables.doh --lan-policy "$POL" >/dev/null
@@ -28,9 +35,9 @@ install -m 0755 /tmp/nftables.doh /etc/nftables.conf; rm -f /tmp/nftables.doh
 
 # 2. live, in one atomic transaction (no flush of other sets)
 if [[ $POL == block ]]; then
-  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { "%s", "%s" }\n' "$IOT" "$LAN" | nft -f -
+  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { %s, "%s" }\n' "$ALWAYS" "$LAN" | nft -f -
 else
-  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { "%s" }\nadd element inet filter dz_doh_watch_if { "%s" }\n' "$IOT" "$LAN" | nft -f -
+  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { %s }\nadd element inet filter dz_doh_watch_if { "%s" }\n' "$ALWAYS" "$LAN" | nft -f -
 fi
 
 # 3. remember it

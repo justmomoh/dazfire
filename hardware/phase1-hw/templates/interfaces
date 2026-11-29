@@ -1,0 +1,57 @@
+# Dazfire hardware edition: /etc/network/interfaces
+# Generated from ports.conf by install.sh. Zones:
+#   Trusted   10.10.10.0/24  br-trusted   = @TRUSTED_PORT@ + VLAN @VLAN_TRUSTED@ (Wi-Fi "Home")
+#   Untrusted 10.10.30.0/24  br-untrusted = @UNTRUSTED_PORT@ + VLAN @VLAN_UNTRUSTED@ (Wi-Fi "Things")
+#   Guest     10.10.40.0/24  @GUEST@ (Wi-Fi "Guest", internet only)
+#   Mgmt      10.10.99.0/24  @MGMT@ (SSH only, no forwarding)
+
+source /etc/network/interfaces.d/*
+
+auto lo
+iface lo inet loopback
+
+# WAN: modem / upstream router
+allow-hotplug @WAN@
+iface @WAN@ inet dhcp
+
+# VLAN trunk to the access point. The raw port carries no IP and no
+# untagged traffic: only VLANs @VLAN_TRUSTED@, @VLAN_UNTRUSTED@ and @VLAN_GUEST@ are used.
+auto @TRUNK@
+iface @TRUNK@ inet manual
+
+auto @TRUNK@.@VLAN_TRUSTED@
+iface @TRUNK@.@VLAN_TRUSTED@ inet manual
+    vlan-raw-device @TRUNK@
+
+auto @TRUNK@.@VLAN_UNTRUSTED@
+iface @TRUNK@.@VLAN_UNTRUSTED@ inet manual
+    vlan-raw-device @TRUNK@
+
+# Guest: internet only (Wi-Fi "Guest")
+auto @GUEST@
+iface @GUEST@ inet static
+    address 10.10.40.1/24
+    vlan-raw-device @TRUNK@
+
+# Trusted zone: wired port + Wi-Fi VLAN @VLAN_TRUSTED@ in one network
+auto br-trusted
+iface br-trusted inet static
+    address 10.10.10.1/24
+    bridge_ports @TRUSTED_PORT@ @TRUNK@.@VLAN_TRUSTED@
+    bridge_stp off
+    bridge_fd 0
+    bridge_waitport 0
+
+# Untrusted zone: wired port + Wi-Fi VLAN @VLAN_UNTRUSTED@ in one network
+auto br-untrusted
+iface br-untrusted inet static
+    address 10.10.30.1/24
+    bridge_ports @UNTRUSTED_PORT@ @TRUNK@.@VLAN_UNTRUSTED@
+    bridge_stp off
+    bridge_fd 0
+    bridge_waitport 0
+
+# Management: plug a laptop in here if you ever lock yourself out
+auto @MGMT@
+iface @MGMT@ inet static
+    address 10.10.99.1/24

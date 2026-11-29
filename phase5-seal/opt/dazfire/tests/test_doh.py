@@ -234,9 +234,16 @@ class TestPatcher(unittest.TestCase):
     def setUpClass(cls):
         first = lambda paths: next((x for x in paths if os.path.exists(x)), None)
         pf = first([os.path.join(KIT, "patch_nft.py"), os.path.join(HERE, "..", "patch_nft.py")])
-        base = first([os.path.join(KIT, "..", "phase1-protect", "etc", "nftables.conf"),
-                      os.path.join(KIT, "..", "dazfire-phase1", "etc", "nftables.conf"),
-                      "/etc/nftables.conf"])
+        is_dazfire = lambda path: "set dz_quarantine" in open(path).read()
+        base = next((x for x in [os.path.join(KIT, "..", "phase1-protect", "etc", "nftables.conf"),
+                                 os.path.join(KIT, "..", "dazfire-phase1", "etc", "nftables.conf"),
+                                 os.path.join(KIT, "..", "phase1-hw", "templates", "nftables.conf"),
+                                 "/etc/nftables.conf"]
+                     if os.path.exists(x) and is_dazfire(x)), None)
+        cls.hw = next((x for x in [os.path.join(KIT, "..", "phase1-hw", "templates", "nftables.conf"),
+                                   os.path.join(KIT, "..", "dazfire-hw", "phase1-hw", "templates", "nftables.conf"),
+                                   os.path.join(KIT, "..", "hardware", "phase1-hw", "templates", "nftables.conf")]
+                       if os.path.exists(x)), None)
         if not pf or not base:
             raise unittest.SkipTest("patch_nft.py or a ruleset to patch not found")
         spec = importlib.util.spec_from_file_location("patch_nft", pf)
@@ -250,8 +257,20 @@ class TestPatcher(unittest.TestCase):
         self.assertEqual(self.p.patch(b, "log"), a)
         self.assertEqual(a.count('include "/etc/dazfire/doh/doh-v4.nft"'), 1)
         self.assertEqual(a.count("set dz_doh_v4 {"), 1)
-        self.assertIn("elements = { $IOT, $LAN }", b)
+        always = "$IOT, $GUEST" if "define GUEST" in self.base else "$IOT"
+        self.assertIn("elements = { %s, $LAN }" % always, b)
         self.assertIn("elements = { $LAN }", a)
+
+    def test_guest_zone_always_blocked_when_defined(self):
+        if not self.hw:
+            self.skipTest("hardware-edition ruleset not found")
+        hw = open(self.hw).read()
+        log = self.p.patch(hw, "log")
+        block = self.p.patch(log, "block")
+        self.assertIn("elements = { $IOT, $GUEST }", log)
+        self.assertIn("elements = { $IOT, $GUEST, $LAN }", block)
+        self.assertNotIn("$GUEST", self.p.patch(self.base, "log").split("set dz_doh_watch_if")[0]
+                         if "define GUEST" not in self.base else "")
 
     def test_rules_sit_before_established_accept(self):
         t = self.p.patch(self.base, "log")

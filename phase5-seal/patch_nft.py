@@ -90,8 +90,10 @@ DOH_RULES = """\
 """
 
 
-def doh_sets(lan_policy):
-    block = "$IOT, $LAN" if lan_policy == "block" else "$IOT"
+def doh_sets(lan_policy, guest=False):
+    # Untrusted (and Guest, on the hardware edition) are always blocked
+    always = "$IOT, $GUEST" if guest else "$IOT"
+    block = always + ", $LAN" if lan_policy == "block" else always
     watch = "" if lan_policy == "block" else "\n        elements = { $LAN }"
     return f"""
     # Known DoH resolver addresses (filled by dazfire-doh-update)
@@ -124,7 +126,8 @@ def patch(text, lan_policy="log"):
     m = re.search(r"\n    set dz_noinet \{.*?\n    \}\n", text, re.S)
     if not m:
         raise SystemExit("could not find 'set dz_noinet' after the Phase 4 patch")
-    text = text[:m.end()] + doh_sets(lan_policy) + text[m.end():]
+    guest = re.search(r'^define GUEST\s*=', text, re.M) is not None
+    text = text[:m.end()] + doh_sets(lan_policy, guest) + text[m.end():]
     fwd = FWD_HOOK.search(text)
     est = re.compile(r"^\s*ct state established,related accept\s*$", re.M).search(text, fwd.end())
     if not est:

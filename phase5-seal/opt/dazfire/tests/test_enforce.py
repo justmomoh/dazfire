@@ -79,7 +79,7 @@ class TestValidation(unittest.TestCase):
         self.assertEqual(p["device"]["mac"], IOT_MAC)
         self.assertEqual(w, [])
         _, _, _, w = self.v({"type": "quarantine_device", "mac": LAN_MAC})
-        self.assertIn("TRUSTED LAN", w[0])
+        self.assertIn("TRUSTED zone", w[0])
         self.bad({"type": "quarantine_device", "mac": ROUTER_MAC}, "Dazfire itself")
         self.bad({"type": "quarantine_device", "mac": "02:00:00:00:00:99"}, "no known device")
         self.bad({"type": "quarantine_device", "mac": "02:00:00:00:00:30; flush ruleset"}, "not a valid MAC")
@@ -122,7 +122,7 @@ class TestValidation(unittest.TestCase):
                              "schedule": {"start": "21:00", "end": "07:00"}})
         d = R.describe("block_device_internet", p, m, s)
         self.assertEqual(d, 'Block internet access for "iot-sim" (device-supplied name) at 10.10.30.100, '
-                            'MAC 02:00:00:00:00:30, IOT segment; local network traffic still allowed, '
+                            'MAC 02:00:00:00:00:30, UNTRUSTED zone; local network traffic still allowed, '
                             'every day from 21:00 to 07:00.')
 
 
