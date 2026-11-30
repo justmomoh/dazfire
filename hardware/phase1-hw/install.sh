@@ -124,7 +124,7 @@ unbound-checkconf
 say "Applying firewall and kernel settings"
 sysctl --system >/dev/null
 systemctl enable nftables >/dev/null
-nft -f /etc/nftables.conf
+systemctl restart nftables    # loads /etc/nftables.conf; shows "active (exited)" when healthy
 
 say "Switching networking (Wi-Fi off, wired zones on)"
 if [[ -n "$WIFI" ]] && ip link show "$WIFI" >/dev/null 2>&1; then
@@ -155,6 +155,7 @@ say "First blocklist download"
 
 say "Status"
 for s in nftables unbound kea-dhcp4-server; do printf '  %-18s %s\n' "$s" "$(systemctl is-active "$s")"; done
+printf '  %-18s %s\n' "firewall rules" "$(nft list chain inet filter forward >/dev/null 2>&1 && echo loaded || echo MISSING)"
 printf '  %-18s %s\n' "WAN address" "$(ip -4 -br addr show "$WAN" | awk '{print $3}')"
 printf '  %-18s %s\n' "internet" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' https://deb.debian.org/ || echo none)"
 rm -rf "$STAGE"
