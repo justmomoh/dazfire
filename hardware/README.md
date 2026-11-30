@@ -55,7 +55,7 @@ Your Linksys keeps running the house. Dazfire sits behind it and is tested with 
    cd ~ && unzip -o dazfire-hw.zip && cd dazfire-hw/phase1-hw && sudo ./install.sh
    ```
    It shows the port map, asks once, and installs. At the end you should see:
-   - `nftables`, `unbound` and `kea-dhcp4-server` all **active**;
+   - `unbound`, `kea-dhcp4-server` and `dazfire-dhcp-watch` **active**, `nftables` **active** and `firewall rules loaded`;
    - a WAN address like `192.168.1.x`;
    - `internet 200`.
 4. **Plug your PC into `enp2s0f0` (Trusted).** It gets a 10.10.10.x address and internet through Dazfire. From now on, use SSH from Windows with normal copy and paste:
@@ -114,6 +114,7 @@ Dazfire keeps all its settings. You can try the cut-over again any time.
 - **PS5 (LAN 3, Untrusted):** online play works. Dazfire doesn't do UPnP (automatic port opening, a deliberate security choice), so expect NAT Type 2, which is normal. Remote Play from a phone on Home goes through Sony's relay rather than directly.
 - **Devices on the same Linksys network or port group talk to each other inside the Linksys**, without passing through Dazfire. For example, a camera and a sensor both on Things. Zone boundaries are always enforced, because anything crossing between zones has to go through Dazfire.
 - **Guest isn't inventoried or monitored by the IDS.** That's deliberate, for visitors' privacy. The firewall, DNS filtering and DoH blocking still apply to it.
+- **DHCP when you plug something in later:** Kea only serves networks that are up when it starts, so `dazfire-dhcp-watch` restarts it (keeping leases) whenever a zone's port comes up, such as the first laptop on a port or a rescue laptop on the management port. `journalctl -t dazfire-dhcp-watch` shows each restart.
 - **The built-in Wi-Fi on the Tiny stays off** (its driver is blocked at boot). A firewall shouldn't keep a side door onto another network.
 - **Different hardware?** Edit `phase1-hw/ports.conf` (port names and VLAN numbers). The installer builds every config from it.
 

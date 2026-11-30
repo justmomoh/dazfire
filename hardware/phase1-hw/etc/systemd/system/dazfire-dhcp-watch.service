@@ -1,0 +1,17 @@
+[Unit]
+Description=Dazfire: restart Kea DHCP when a zone's network comes up
+After=network.target kea-dhcp4-server.service nftables.service
+Wants=kea-dhcp4-server.service
+
+[Service]
+ExecStart=/usr/local/sbin/dazfire-dhcp-watch
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -111,10 +111,12 @@ install -m 0644 "$STAGE/interfaces" /etc/network/interfaces.dazfire
 install -m 0755 "$STAGE/nftables.conf" /etc/nftables.conf
 install -m 0640 -o root -g "$KEA_USER" "$STAGE/kea-dhcp4.conf" /etc/kea/kea-dhcp4.conf
 for f in /etc/unbound/unbound.conf.d/dazfire.conf /etc/sysctl.d/99-dazfire.conf \
-         /etc/systemd/system/dazfire-blocklist.service /etc/systemd/system/dazfire-blocklist.timer; do
+         /etc/systemd/system/dazfire-blocklist.service /etc/systemd/system/dazfire-blocklist.timer \
+         /etc/systemd/system/dazfire-dhcp-watch.service; do
   install -D -m 0644 ".$f" "$f"
 done
 install -m 0755 usr/local/sbin/dazfire-blocklist-update /usr/local/sbin/dazfire-blocklist-update
+install -m 0755 usr/local/sbin/dazfire-dhcp-watch /usr/local/sbin/dazfire-dhcp-watch
 grep -q 'supersede domain-name-servers 127.0.0.1' /etc/dhcp/dhclient.conf 2>/dev/null \
   || cat etc/dhcp/dhclient.conf.append >> /etc/dhcp/dhclient.conf
 echo 8021q > /etc/modules-load.d/dazfire.conf
@@ -150,11 +152,14 @@ echo "nameserver 127.0.0.1" > /etc/resolv.conf
 
 systemctl daemon-reload
 systemctl enable --now dazfire-blocklist.timer >/dev/null
+# Kea only serves networks that are up when it starts; this restarts it when a
+# zone's port comes up later (e.g. the first laptop, or the management port)
+systemctl enable --now dazfire-dhcp-watch >/dev/null
 say "First blocklist download"
 /usr/local/sbin/dazfire-blocklist-update || echo "WARN: blocklist update failed (is $WAN cabled to the router?), continuing"
 
 say "Status"
-for s in nftables unbound kea-dhcp4-server; do printf '  %-18s %s\n' "$s" "$(systemctl is-active "$s")"; done
+for s in nftables unbound kea-dhcp4-server dazfire-dhcp-watch; do printf '  %-18s %s\n' "$s" "$(systemctl is-active "$s")"; done
 printf '  %-18s %s\n' "firewall rules" "$(nft list chain inet filter forward >/dev/null 2>&1 && echo loaded || echo MISSING)"
 printf '  %-18s %s\n' "WAN address" "$(ip -4 -br addr show "$WAN" | awk '{print $3}')"
 printf '  %-18s %s\n' "internet" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' https://deb.debian.org/ || echo none)"
