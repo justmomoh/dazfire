@@ -117,6 +117,7 @@ let currentDevice = null;
 async function showDevice(mac) {
   const d = await api("/api/device?mac=" + encodeURIComponent(mac));
   currentDevice = d.device;
+  $("#dev-untrust").classList.toggle("hidden", d.device.segment !== "lan");
   $("#detail").classList.remove("hidden");
   $("#detail-title").textContent =
     "Device " + (d.device.hostname || "(no hostname)") + " · " + d.device.ip + " · " + d.device.mac;
@@ -360,6 +361,7 @@ async function manualRule(type) {
 }
 $("#dev-noinet").addEventListener("click", () => manualRule("block_device_internet"));
 $("#dev-quarantine").addEventListener("click", () => manualRule("quarantine_device"));
+$("#dev-untrust").addEventListener("click", () => manualRule("untrust_device"));
 
 refresh();
 setInterval(refresh, 15000);

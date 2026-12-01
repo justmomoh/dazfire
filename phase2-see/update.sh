@@ -11,7 +11,7 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 LAN=$(sed -nE 's/^define LAN *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
 IOT=$(sed -nE 's/^define IOT *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
 WAN=$(sed -nE 's/^define WAN *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
-MACS=$(for i in $WAN $LAN $IOT; do cat "/sys/class/net/$i/address"; done | paste -sd, -)
+MACS=$(for i in $WAN $LAN ${IOT:-}; do cat "/sys/class/net/$i/address"; done | paste -sd, -)
 [[ -n "$MACS" ]] || fail "could not read interface MACs"
 echo "Dazfire's own interface MACs: $MACS"
 

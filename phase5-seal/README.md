@@ -136,3 +136,18 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
   - The LAN watch policy, live policy switches, and survival across a full reload.
   - An open connection is cut when its server joins the list.
   - Hostile entries never reach nftables, and Phase 4's approved blocks are untouched.
+
+## 6. Version 0.6: device groups and simple mode
+
+- **Move to Untrusted…** (dashboard device panel, or ask the AI, e.g. *"put the living-room camera in Untrusted"*). This adds a new restrict-only rule type, `untrust_device`, which is approved with your PIN like every other rule.
+  - The enforcer puts the device's MAC address into the `dz_untrusted` set. The device then can't reach SSH or the dashboard, and its encrypted DNS (DoH/DoT) is always rejected.
+  - It works wherever the device is plugged in: on the Trusted network in advanced mode, or anywhere in simple mode.
+  - Moving the device back to Trusted means removing the rule, which also needs the PIN.
+- **The dashboard and AI show grouped devices as Untrusted.** The enforcer publishes the group's MAC list to `/var/lib/dazfire/untrusted-macs.json`, and the collector re-labels those devices. The AI is told which mode the network runs in, so it doesn't claim isolation that simple mode can't provide.
+- **Self-lockout guard.** The dashboard refuses to approve "Move to Untrusted" or "Quarantine" from the very device the rule targets. Approve it from another Trusted device.
+- **Simple-mode support.** With no Untrusted interface in `/etc/nftables.conf`, the patcher, `dazfire-doh-policy` and Phase 2 all work with a single LAN, and the installer records `mode = simple`.
+- **Tests:**
+  - 68 unit tests (up from 61).
+  - `tests/realpacket/e2e_doh.py`: 21/21.
+  - `../tests/e2e_hw.py`: 48/48.
+  - `../tests/e2e_simple.py`: 36/36.

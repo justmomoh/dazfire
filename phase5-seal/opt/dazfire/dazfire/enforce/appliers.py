@@ -10,7 +10,7 @@ import os
 import subprocess
 import tempfile
 
-SETS = ("dz_quarantine", "dz_noinet", "dz_block_v4")
+SETS = ("dz_quarantine", "dz_noinet", "dz_untrusted", "dz_block_v4")
 
 
 class ApplyError(Exception):

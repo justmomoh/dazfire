@@ -1,6 +1,25 @@
-# Dazfire, hardware edition: Lenovo P340 Tiny + Linksys WRT3200ACM
+# Dazfire, hardware edition: Lenovo P340 Tiny
 
-This kit moves Dazfire from the VMware lab onto real hardware, with three zones, a guest network and a management port.
+Dazfire runs in one of two modes on the same box:
+
+| | **Simple mode** (`simple/`) | **Advanced mode** (this page) |
+|---|---|---|
+| For | Anyone: one command, any Wi-Fi router | Full separation of smart devices |
+| Wi-Fi | Your own router in Access Point mode | A VLAN access point (WRT3200ACM with OpenWrt) |
+| Networks | One network; devices sorted into Trusted / Untrusted **groups** by MAC | Separate Trusted, Untrusted, Guest and Management networks |
+| Untrusted devices can reach your computers | Yes, directly over Wi-Fi (Dazfire never sees it) | No, blocked by the firewall |
+| Install | `cd simple && sudo ./install.sh` | Stages 1-3 below |
+
+Both modes have the same dashboard, AI and approval PIN, and both have the **Move to Untrusted…** button (new in 0.6). In advanced mode the button moves a device without recabling it: it loses access to the dashboard, SSH and encrypted DNS. New here and unsure? Start with simple mode: see `simple/README.md`.
+
+**Already running advanced mode? Upgrade to 0.6** (about 2 minutes; approved rules, settings and your PIN are kept):
+```bash
+cd ~/dazfire-hw/phase5 && sudo ./install.sh
+```
+
+## Advanced mode: P340 Tiny + Linksys WRT3200ACM
+
+This setup moves Dazfire from the VMware lab onto real hardware, with three zones, a guest network and a management port.
 
 ```
  Modem ─── eno2 (WAN)
@@ -29,10 +48,13 @@ Encrypted-DNS bypass (DoH/DoT/DoQ) is blocked for Untrusted and Guest, and logge
 | Folder | What it is |
 |---|---|
 | `phase1-hw/` | Phase 1 for this hardware: port names in `ports.conf`, bridges, VLANs, Guest, Management, Wi-Fi off on the Tiny |
-| `../phase2-see/` `../phase3-explain/` `../phase4-act/` | Unchanged. They read the port names from the firewall rules |
-| `../phase5-seal/` | v0.5.1: Guest always DoH-blocked, Trusted/Untrusted labels in the dashboard and AI |
+| `../phase3-explain/` `../phase4-act/` | Unchanged. They read the port names from the firewall rules |
+| `simple/` | **Simple mode:** one installer for everything (auto-detects ports, then runs Phases 2-5) |
+| `../phase2-see/` | Works with one network (simple mode) or two (advanced) |
+| `../phase5-seal/` | v0.6.0: the Untrusted group (**Move to Untrusted…**), a self-lockout guard, simple-mode support, Guest always DoH-blocked |
 | `openwrt/` | WRT3200ACM flash guide + `dazfire-ap-setup.sh` |
-| `tests/e2e_hw.py` | Real-packet test of this whole layout (44 checks) |
+| `tests/e2e_hw.py` | Real-packet test of the advanced layout (48 checks) |
+| `tests/e2e_simple.py` | Real-packet test of simple mode (36 checks) |
 
 ---
 
@@ -120,12 +142,13 @@ Dazfire keeps all its settings. You can try the cut-over again any time.
 
 ## Tested before shipping
 
-`tests/e2e_hw.py` builds this whole home network in Linux network namespaces: real `ifup` on the generated `/etc/network/interfaces`, the real patched ruleset, a simulated access point, Wi-Fi and wired clients, a PS5, a guest, a management laptop and the internet. **44/44 checks pass**, both with and without the kernel's bridge-netfilter module. That covers:
+`tests/e2e_hw.py` builds this whole home network in Linux network namespaces: real `ifup` on the generated `/etc/network/interfaces`, the real patched ruleset, a simulated access point, Wi-Fi and wired clients, a PS5, a guest, a management laptop and the internet. **48/48 checks pass**, both with and without the kernel's bridge-netfilter module. That covers:
 - zone isolation in every direction;
 - DNS redirection for every zone;
 - DoH/DoT blocking, including Guest, and the live policy switch;
 - quarantine and "no internet" on Wi-Fi devices;
 - the management port's limits;
+- the 0.6 Untrusted group on a Home Wi-Fi device;
 - an untagged device on the trunk reaching nothing.
 
 The sandbox kernel had no 802.1Q support, so the actual VLAN tagging is checked on the real box in Stage 3, step 3.

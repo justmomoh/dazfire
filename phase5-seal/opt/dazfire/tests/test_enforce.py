@@ -18,7 +18,7 @@ LAN_MAC, IOT_MAC, ROUTER_MAC = "02:00:00:00:00:10", "02:00:00:00:00:30", "00:0c:
 
 class FakeNft:
     def __init__(self):
-        self.sets = {"dz_quarantine": set(), "dz_noinet": set(), "dz_block_v4": set()}
+        self.sets = {"dz_quarantine": set(), "dz_noinet": set(), "dz_untrusted": set(), "dz_block_v4": set()}
 
     def sync(self, name, desired):
         added, removed = desired - self.sets[name], self.sets[name] - desired
@@ -42,7 +42,7 @@ class FakeUnbound:
 def setup(tmp, extra=""):
     with open(f"{tmp}/c.conf", "w") as f:
         f.write(f"[paths]\ndb = {tmp}/main.db\n[network]\nrouter_macs = {ROUTER_MAC}\n"
-                f"[enforcer]\nstate_db = {tmp}/rules.db\npin_file = {tmp}/pin\n{extra}")
+                f"[enforcer]\nstate_db = {tmp}/rules.db\npin_file = {tmp}/pin\ngroups_file = {tmp}/untrusted.json\n{extra}")
     c = db.connect_rw(f"{tmp}/main.db")
     for mac, ip, host, seg in ((LAN_MAC, "10.10.10.100", "client-01", "lan"),
                                (IOT_MAC, "10.10.30.100", "iot-sim", "iot")):
@@ -227,3 +227,67 @@ class TestProposeOutput(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUntrustedGroup(unittest.TestCase):
+    """0.6: move a Trusted device into the Untrusted group (restrict-only, PIN-approved)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg, self.enf = setup(self.tmp)
+
+    def groups_file(self):
+        with open(f"{self.tmp}/untrusted.json") as f:
+            return json.load(f)["untrusted"]
+
+    def test_only_trusted_devices(self):
+        with self.assertRaises(Refused) as cm:
+            self.enf.propose({"type": "untrust_device", "mac": IOT_MAC}, "manual")
+        self.assertIn("already Untrusted", str(cm.exception))
+        with self.assertRaises(Refused):
+            self.enf.propose({"type": "untrust_device", "mac": ROUTER_MAC}, "ai")
+
+    def test_approve_fills_set_and_group_file_remove_empties(self):
+        r = self.enf.propose({"type": "untrust_device", "mac": LAN_MAC}, "ai", "the laptop is shared")
+        self.assertIn("UNTRUSTED group", r["description"])
+        self.assertEqual(self.enf.nft.sets["dz_untrusted"], set())   # nothing before approval
+        with self.assertRaises(Refused):
+            self.enf.approve(r["id"], "000000")
+        self.enf.approve(r["id"], "246810")
+        self.assertEqual(self.enf.nft.sets["dz_untrusted"], {LAN_MAC})
+        self.assertEqual(self.groups_file(), [LAN_MAC])
+        self.enf.remove(r["id"], "246810")      # moving back to Trusted needs the PIN too
+        self.assertEqual(self.enf.nft.sets["dz_untrusted"], set())
+        self.assertEqual(self.groups_file(), [])
+
+    def test_timed_group(self):
+        r = self.enf.propose({"type": "untrust_device", "mac": LAN_MAC, "duration_minutes": 60}, "manual")
+        self.enf.approve(r["id"], "246810")
+        self.enf.store.c.execute("UPDATE rules SET expires=? WHERE id=?", (time.time() - 1, r["id"]))
+        self.enf.reconcile()
+        self.assertEqual(self.enf.nft.sets["dz_untrusted"], set())
+        self.assertEqual(self.groups_file(), [])
+
+    def test_simple_mode_warning(self):
+        tmp = tempfile.mkdtemp()
+        cfg, enf = setup(tmp, "")
+        with open(f"{tmp}/c.conf") as f:
+            text = f.read()
+        with open(f"{tmp}/c.conf", "w") as f:
+            f.write(text.replace("[network]\n", "[network]\nmode = simple\n"))
+        cfg = Config(f"{tmp}/c.conf")
+        self.assertEqual(cfg.mode, "simple")
+        with closing_ro(cfg.db) as c:
+            _, _, _, w = R.validate(c, {"type": "untrust_device", "mac": LAN_MAC}, cfg)
+        self.assertTrue(any("Simple mode" in x for x in w))
+
+    def test_bad_mode_rejected(self):
+        with open(f"{self.tmp}/bad.conf", "w") as f:
+            f.write("[network]\nmode = flat\n")
+        with self.assertRaises(ValueError):
+            Config(f"{self.tmp}/bad.conf")
+
+
+def closing_ro(path):
+    from contextlib import closing
+    return closing(db.connect_ro(path))

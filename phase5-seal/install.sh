@@ -17,7 +17,7 @@ cp -a /etc/unbound/unbound.conf.d "$BK/unbound.conf.d"
 echo "Backup: $BK"
 LAN_POL=$(sed -n 's/^lan_policy *= *\(log\|block\).*/\1/p' /etc/dazfire/dazfire.conf | tail -1)
 LAN_POL=${LAN_POL:-log}
-echo "LAN DoH policy: $LAN_POL (IoT is always blocked)"
+echo "LAN DoH policy: $LAN_POL (IoT, Guest and the Untrusted group are always blocked)"
 
 say "Installing Dazfire 0.5 code"
 systemctl stop dazfire-web dazfire-ai dazfire-collector dazfire-enforcer
@@ -55,9 +55,15 @@ say "Commands, services and config"
 install -m 0755 usr/local/sbin/dazfire-doh-update /usr/local/sbin/dazfire-doh-update
 install -m 0755 usr/local/sbin/dazfire-doh-policy /usr/local/sbin/dazfire-doh-policy
 install -m 0755 usr/local/sbin/dazfire-set-pin /usr/local/sbin/dazfire-set-pin
-for u in dazfire-doh-update.service dazfire-doh-update.timer; do
+for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
 done
+# 0.6: network mode, from the firewall layout: no Untrusted interface = simple mode
+MODE=advanced
+grep -q '^define IOT' /etc/nftables.conf || MODE=simple
+sed -i '/^mode *=/d' /etc/dazfire/dazfire.conf
+sed -i "/^\[network\]/a mode = $MODE" /etc/dazfire/dazfire.conf
+echo "  network mode: $MODE"
 grep -q '^\[doh\]' /etc/dazfire/dazfire.conf || cat >> /etc/dazfire/dazfire.conf <<'EOF'
 
 [doh]

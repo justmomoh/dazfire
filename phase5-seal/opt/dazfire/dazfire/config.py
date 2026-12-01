@@ -19,12 +19,15 @@ DEFAULTS = {
         "iot_net": "10.10.30.0/24",
         "router_ips": "10.10.10.1,10.10.30.1",
         "router_macs": "",
+        # simple   = one flat network (any Wi-Fi router in AP mode); groups by MAC
+        # advanced = separate Trusted/Untrusted/Guest networks (VLAN access point)
+        "mode": "advanced",
         # DHCP search domains: "x.com.lan.dazfire.home" is a resolver retry, not a real lookup
         "search_domains": "lan.dazfire.home,iot.dazfire.home",
     },
     "web": {"bind": "10.10.10.1", "port": "8080",
             # Host headers accepted (DNS-rebinding protection); any port
-            "allowed_hosts": "10.10.10.1,fw.dazfire.home,localhost,127.0.0.1"},
+            "allowed_hosts": "10.10.10.1,fw.dazfire.home,dazfire.home,localhost,127.0.0.1"},
     "ai": {
         "provider": "anthropic",          # anthropic | offline
         "model": "claude-haiku-5-5",
@@ -44,6 +47,8 @@ DEFAULTS = {
         "state_db": "/var/lib/dazfire-enforcer/rules.db",
         "pin_file": "/etc/dazfire/approval.pin",
         "unbound_rules_file": "/etc/unbound/unbound.conf.d/zz-dazfire-rules.conf",
+        # MACs in the Untrusted group, written by the enforcer for the collector
+        "groups_file": "/var/lib/dazfire/untrusted-macs.json",
         "reconcile_interval": "15",
         "max_active": "200",
         "max_pending": "20",
@@ -89,6 +94,9 @@ class Config:
         # Dazfire's own interface MACs. A packet the router forwards leaves with the
         # ROUTER's MAC as source, so these must never be treated as device MACs.
         self.router_macs = {s.strip().lower() for s in cp["network"]["router_macs"].split(",") if s.strip()}
+        self.mode = cp["network"]["mode"].strip().lower()
+        if self.mode not in ("simple", "advanced"):
+            raise ValueError("[network] mode must be 'simple' or 'advanced'")
         self.search_domains = tuple(
             "." + s.strip().strip(".").lower() for s in cp["network"]["search_domains"].split(",") if s.strip())
         self.allowed_hosts = {s.strip().lower() for s in cp["web"]["allowed_hosts"].split(",") if s.strip()}
@@ -109,6 +117,7 @@ class Config:
         self.enf_state_db = e["state_db"]
         self.enf_pin_file = e["pin_file"]
         self.enf_unbound_file = e["unbound_rules_file"]
+        self.enf_groups_file = e["groups_file"]
         self.enf_interval = float(e["reconcile_interval"])
         self.enf_max_active = int(e["max_active"])
         self.enf_max_pending = int(e["max_pending"])

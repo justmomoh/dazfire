@@ -204,7 +204,28 @@ def enf_call(cfg, method, path, payload=None):
 AI_POST = {"/api/ai/explain-alert": "/explain_alert", "/api/ai/explain-device": "/explain_device",
            "/api/ai/ask": "/ask"}
 ENF_POST = {"/api/rules/approve": "/approve", "/api/rules/reject": "/reject", "/api/rules/remove": "/remove"}
-MANUAL_TYPES = ("quarantine_device", "block_device_internet")
+MANUAL_TYPES = ("quarantine_device", "block_device_internet", "untrust_device")
+# Rule types that would cut the approving device off from this dashboard
+LOCKOUT_TYPES = ("quarantine_device", "untrust_device")
+
+
+def locks_out_requester(cfg, api, rid, client_ip):
+    """True if approving rule `rid` would lock the browser that sent the approval
+    out of the dashboard (it is that same device). The homeowner is told to approve
+    from another device instead; a locked-out owner would need the console."""
+    code, ov = enf_call(cfg, "GET", "/rules")
+    if code != 200:
+        return False
+    rule = next((r for r in ov.get("pending", []) if r.get("id") == rid), None)
+    if not rule or rule.get("type") not in LOCKOUT_TYPES:
+        return False
+    dev = (rule.get("params") or {}).get("device") or {}
+    if dev.get("ip") == client_ip:
+        return True
+    with api.conn() as c:
+        row = c.execute("SELECT mac FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1",
+                        (client_ip,)).fetchone()
+    return bool(row and row[0] == dev.get("mac"))
 
 
 def rules_request(cfg, text):
@@ -309,6 +330,11 @@ class Handler(BaseHTTPRequestHandler):
         if path in AI_POST:
             code, obj = ai_call(cfg, "POST", AI_POST[path], payload)
         elif path in ENF_POST:
+            if path == "/api/rules/approve" and locks_out_requester(cfg, self.api, payload.get("id"),
+                                                                   self.client_address[0]):
+                return self._json(409, {"error": "This rule targets the device you're using right now, so "
+                                                 "approving it would lock you out of this dashboard. Approve "
+                                                 "it from another Trusted device."})
             code, obj = enf_call(cfg, "POST", ENF_POST[path], payload)
         elif path == "/api/rules/request":
             text = payload.get("text")

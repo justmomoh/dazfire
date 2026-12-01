@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Show or change the LAN's DoH/DoT policy. IoT is always blocked.
+# Show or change the LAN's DoH/DoT policy. IoT, Guest and the Untrusted group are always blocked.
 #   sudo dazfire-doh-policy              # show
 #   sudo dazfire-doh-policy lan block    # LAN: reject encrypted DNS bypass
 #   sudo dazfire-doh-policy lan log      # LAN: allow, but log it (default)
@@ -19,14 +19,16 @@ if [[ $# -eq 0 ]]; then show; exit 0; fi
 POL=$2
 LAN=$(sed -nE 's/^define LAN *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
 IOT=$(sed -nE 's/^define IOT *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
-[[ $LAN =~ ^[a-zA-Z0-9._-]{1,15}$ && $IOT =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "could not read LAN/IOT interface names from /etc/nftables.conf"; exit 1; }
-# Hardware edition: the Guest zone is always blocked too
+[[ $LAN =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "could not read the LAN interface name from /etc/nftables.conf"; exit 1; }
+# Untrusted and Guest interfaces are always blocked. Simple mode has neither
+# (one flat network): there the Untrusted group is blocked by MAC instead.
 GUEST=$(sed -nE 's/^define GUEST *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
-ALWAYS="\"$IOT\""
-if [[ -n $GUEST ]]; then
-  [[ $GUEST =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "bad GUEST interface name in /etc/nftables.conf"; exit 1; }
-  ALWAYS="\"$IOT\", \"$GUEST\""
-fi
+ALWAYS=""
+for i in "$IOT" "$GUEST"; do
+  [[ -z $i ]] && continue
+  [[ $i =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "bad interface name '$i' in /etc/nftables.conf"; exit 1; }
+  ALWAYS+="${ALWAYS:+, }\"$i\""
+done
 
 # 1. persistent ruleset (validated before it replaces the live file)
 python3 -B /opt/dazfire/patch_nft.py /etc/nftables.conf /tmp/nftables.doh --lan-policy "$POL" >/dev/null
@@ -35,9 +37,11 @@ install -m 0755 /tmp/nftables.doh /etc/nftables.conf; rm -f /tmp/nftables.doh
 
 # 2. live, in one atomic transaction (no flush of other sets)
 if [[ $POL == block ]]; then
-  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { %s, "%s" }\n' "$ALWAYS" "$LAN" | nft -f -
+  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { %s }\n' "${ALWAYS:+$ALWAYS, }\"$LAN\"" | nft -f -
 else
-  printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\nadd element inet filter dz_doh_block_if { %s }\nadd element inet filter dz_doh_watch_if { "%s" }\n' "$ALWAYS" "$LAN" | nft -f -
+  { printf 'flush set inet filter dz_doh_block_if\nflush set inet filter dz_doh_watch_if\n'
+    [[ -n $ALWAYS ]] && printf 'add element inet filter dz_doh_block_if { %s }\n' "$ALWAYS"
+    printf 'add element inet filter dz_doh_watch_if { "%s" }\n' "$LAN"; } | nft -f -
 fi
 
 # 3. remember it

@@ -20,6 +20,12 @@ Phase 5 additions (DoH/DoT bypass protection):
 6. `include "/etc/dazfire/doh/doh-v4.nft"` so the address list survives
    nftables reloads and reboots.
 
+Version 0.6 additions (device groups):
+7. Set dz_untrusted (MACs moved to the Untrusted group by approved rules).
+   Untrusted-group devices can't reach SSH or the dashboard, and their
+   encrypted DNS is always rejected, wherever they are plugged in.
+8. Works without an Untrusted interface (simple mode: one flat network).
+
 Usage: patch_nft.py IN OUT [--lan-policy log|block]
 """
 import re
@@ -32,6 +38,21 @@ NOINET_SET = """
         comment "Dazfire: no internet (approved rules)"
     }
 """
+
+UNTRUSTED_SET = """
+    # Dazfire: Untrusted group (MACs from approved rules; filled by the enforcer)
+    set dz_untrusted {
+        type ether_addr
+        comment "Dazfire: Untrusted group"
+    }
+"""
+
+UNTRUSTED_INPUT = """\
+        # Dazfire: Untrusted group: no SSH, no dashboard, wherever the device is plugged in
+        ether saddr @dz_untrusted tcp dport { 22, 8080 } counter drop
+"""
+
+INPUT_LO = re.compile(r'^(\s*iif "lo" accept\s*\n)', re.M)
 
 ENFORCE_BLOCK = """\
         # --- Dazfire enforcement (approved rules) ---------------------------
@@ -64,6 +85,16 @@ def patch_enforcement(text):
              and "connections. The limit applies only to logging" not in ln
              and not re.match(r"^\s*# -{20,}\s*$", ln)]
     text = "".join(lines)
+    # Untrusted group (0.6): set after dz_noinet, SSH/dashboard block in chain input
+    text = "".join(ln for ln in text.splitlines(keepends=True)
+                   if "@dz_untrusted" not in ln or "dz_doh" in ln)
+    text = text.replace("        # Dazfire: Untrusted group: no SSH, no dashboard, wherever the device is plugged in\n", "")
+    if "set dz_untrusted" not in text:
+        m = re.search(r"\n    set dz_noinet \{.*?\n    \}\n", text, re.S)
+        text = text[:m.end()] + UNTRUSTED_SET + text[m.end():]
+    if not INPUT_LO.search(text):
+        raise SystemExit("could not find 'iif \"lo\" accept' in the input chain")
+    text = INPUT_LO.sub(lambda m: m.group(1) + UNTRUSTED_INPUT, text, count=1)
     if not FWD_HOOK.search(text):
         raise SystemExit("could not find the forward chain hook line")
     text = FWD_HOOK.sub(lambda m: m.group(1) + "\n" + ENFORCE_BLOCK, text, count=1)
@@ -84,16 +115,25 @@ DOH_RULES = """\
         iifname @dz_doh_block_if oifname $WAN meta l4proto { tcp, udp } th dport 853 limit rate 10/minute log prefix "dz-dot " level info
         iifname @dz_doh_block_if oifname $WAN meta l4proto tcp th dport 853 counter reject with tcp reset
         iifname @dz_doh_block_if oifname $WAN meta l4proto udp th dport 853 counter reject
+        # Untrusted group (by MAC): always rejected, like the Untrusted interface
+        ether saddr @dz_untrusted oifname $WAN ip daddr @dz_doh_v4 meta l4proto { tcp, udp } th dport { 443, 853 } limit rate 10/minute log prefix "dz-doh " level info
+        ether saddr @dz_untrusted oifname $WAN ip daddr @dz_doh_v4 meta l4proto tcp th dport { 443, 853 } counter reject with tcp reset
+        ether saddr @dz_untrusted oifname $WAN ip daddr @dz_doh_v4 meta l4proto udp th dport { 443, 853 } counter reject
+        ether saddr @dz_untrusted oifname $WAN meta l4proto { tcp, udp } th dport 853 limit rate 10/minute log prefix "dz-dot " level info
+        ether saddr @dz_untrusted oifname $WAN meta l4proto tcp th dport 853 counter reject with tcp reset
+        ether saddr @dz_untrusted oifname $WAN meta l4proto udp th dport 853 counter reject
         iifname @dz_doh_watch_if oifname $WAN ip daddr @dz_doh_v4 meta l4proto { tcp, udp } th dport { 443, 853 } ct state new limit rate 10/minute log prefix "dz-doh-seen " level info
         iifname @dz_doh_watch_if oifname $WAN meta l4proto { tcp, udp } th dport 853 ct state new limit rate 10/minute log prefix "dz-dot-seen " level info
         # --- end DoH/DoT ----------------------------------------------------
 """
 
 
-def doh_sets(lan_policy, guest=False):
-    # Untrusted (and Guest, on the hardware edition) are always blocked
-    always = "$IOT, $GUEST" if guest else "$IOT"
-    block = always + ", $LAN" if lan_policy == "block" else always
+def doh_sets(lan_policy, guest=False, iot=True):
+    # Untrusted (and Guest, on the hardware edition) are always blocked.
+    # Simple mode has neither: only the LAN, plus the Untrusted group by MAC.
+    always = (["$IOT"] if iot else []) + (["$GUEST"] if guest else [])
+    block_l = always + ["$LAN"] if lan_policy == "block" else always
+    block = f"\n        elements = {{ {', '.join(block_l)} }}" if block_l else ""
     watch = "" if lan_policy == "block" else "\n        elements = { $LAN }"
     return f"""
     # Known DoH resolver addresses (filled by dazfire-doh-update)
@@ -105,8 +145,7 @@ def doh_sets(lan_policy, guest=False):
 
     # DoH/DoT policy per interface: block (reject) or watch (log only)
     set dz_doh_block_if {{
-        type ifname
-        elements = {{ {block} }}
+        type ifname{block}
     }}
     set dz_doh_watch_if {{
         type ifname{watch}
@@ -127,7 +166,8 @@ def patch(text, lan_policy="log"):
     if not m:
         raise SystemExit("could not find 'set dz_noinet' after the Phase 4 patch")
     guest = re.search(r'^define GUEST\s*=', text, re.M) is not None
-    text = text[:m.end()] + doh_sets(lan_policy, guest) + text[m.end():]
+    iot = re.search(r'^define IOT\s*=', text, re.M) is not None
+    text = text[:m.end()] + doh_sets(lan_policy, guest, iot) + text[m.end():]
     fwd = FWD_HOOK.search(text)
     est = re.compile(r"^\s*ct state established,related accept\s*$", re.M).search(text, fwd.end())
     if not est:

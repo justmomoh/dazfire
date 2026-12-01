@@ -154,6 +154,64 @@ journal = no
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM flows WHERE community_id='1:dup'").fetchone()[0], 1)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM alerts WHERE community_id='1:dup'").fetchone()[0], 1)
 
+    def test_untrusted_group_labels(self):
+        """0.6: the enforcer's group file re-labels a Trusted-network device as Untrusted."""
+        gf = f"{self.d}/untrusted.json"
+        with open(self.cfg_path, "a") as f:
+            f.write(f"[enforcer]\ngroups_file = {gf}\n")
+        c = Collector(Config(self.cfg_path))
+        seg = lambda: dict(sqlite3.connect(self.cfg.db).execute("SELECT mac, segment FROM devices").fetchall())
+        c.step()
+        self.assertEqual(seg()["00:0c:29:27:93:b1"], "lan")
+        with open(gf, "w") as f:
+            json.dump({"untrusted": ["00:0C:29:27:93:B1", "junk", "02:00:00:00:00:99"]}, f)
+        c.step()
+        self.assertEqual(seg()["00:0c:29:27:93:b1"], "iot")
+        self.assertEqual(seg()["00:0c:29:41:dc:9d"], "iot")   # IoT-network device stays iot
+        time.sleep(0.01)
+        with open(gf, "w") as f:
+            json.dump({"untrusted": []}, f)
+        os.utime(gf, (time.time() + 5, time.time() + 5))      # make sure the change is noticed
+        c.step()
+        self.assertEqual(seg()["00:0c:29:27:93:b1"], "lan")
+        with open(gf, "w") as f:
+            f.write("{not json")
+        os.utime(gf, (time.time() + 10, time.time() + 10))
+        c.step()                                             # a broken file must not stop the collector
+        self.assertEqual(seg()["00:0c:29:27:93:b1"], "lan")
+
+
+class TestLockoutGuard(unittest.TestCase):
+    """0.6: approving a quarantine/untrust rule from the device it targets is refused."""
+
+    def test_guard(self):
+        from dazfire import web
+        d = tempfile.mkdtemp()
+        conf = f"{d}/c.conf"
+        with open(conf, "w") as f:
+            f.write(f"[paths]\ndb = {d}/x.db\n")
+        cfg = Config(conf)
+        conn = db.connect_rw(cfg.db)
+        conn.execute("INSERT INTO devices(mac, ip, segment, first_seen, last_seen) "
+                     "VALUES('02:00:00:00:00:10','10.10.10.120','lan',1,1)")
+        conn.commit()
+        conn.close()
+        rules = {"pending": [
+            {"id": 1, "type": "untrust_device", "params": {"device": {"mac": "02:00:00:00:00:10", "ip": "10.10.10.100"}}},
+            {"id": 2, "type": "block_device_internet", "params": {"device": {"mac": "02:00:00:00:00:10", "ip": "10.10.10.120"}}},
+            {"id": 3, "type": "quarantine_device", "params": {"device": {"mac": "02:00:00:00:00:10", "ip": "10.10.10.120"}}}]}
+        orig = web.enf_call
+        web.enf_call = lambda *a, **k: (200, rules)
+        try:
+            api = web.Api(cfg)
+            self.assertTrue(web.locks_out_requester(cfg, api, 1, "10.10.10.120"))   # same MAC, new IP
+            self.assertTrue(web.locks_out_requester(cfg, api, 3, "10.10.10.120"))
+            self.assertFalse(web.locks_out_requester(cfg, api, 2, "10.10.10.120"))  # dashboard still reachable
+            self.assertFalse(web.locks_out_requester(cfg, api, 1, "10.10.10.150"))  # another device approves
+            self.assertFalse(web.locks_out_requester(cfg, api, 99, "10.10.10.120"))
+        finally:
+            web.enf_call = orig
+
 
 if __name__ == "__main__":
     unittest.main()

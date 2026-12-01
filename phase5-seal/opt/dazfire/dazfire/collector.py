@@ -103,8 +103,41 @@ class Collector:
         ).fetchone()
         return row[0] if row else None
 
-    def _upsert_device(self, mac, ip, ts, hostname=None, flags=None, lease_expire=None):
+    # ---------------- groups ----------------
+    def _untrusted(self):
+        """MACs moved to the Untrusted group by approved rules (file written by the enforcer)."""
+        path = getattr(self.cfg, "enf_groups_file", "")
+        try:
+            mtime = os.stat(path).st_mtime if path else None
+        except OSError:
+            mtime = None
+        if mtime != getattr(self, "_groups_mtime", "unset"):
+            macs = set()
+            if mtime is not None:
+                try:
+                    with open(path) as f:
+                        data = json.load(f)
+                    macs = {m for m in (_mac(x) for x in data.get("untrusted", [])[:10000]) if m}
+                except (OSError, ValueError, AttributeError):
+                    log.warning("could not read %s", path)
+            self._groups, self._groups_mtime = macs, mtime
+        return self._groups
+
+    def _segment(self, mac, ip):
         seg = self.cfg.segment(ip)
+        if seg == "lan" and mac in self._untrusted():
+            return "iot"
+        return seg
+
+    def apply_groups(self):
+        """Re-label known devices when a group rule is added, removed or expires."""
+        for mac, ip, seg in self.conn.execute("SELECT mac, ip, segment FROM devices").fetchall():
+            want = self._segment(mac, ip)
+            if want and want != seg:
+                self.conn.execute("UPDATE devices SET segment=? WHERE mac=?", (want, mac))
+
+    def _upsert_device(self, mac, ip, ts, hostname=None, flags=None, lease_expire=None):
+        seg = self._segment(mac, ip)
         if not mac or not seg or mac in self.cfg.router_macs:
             return
         self.conn.execute(
@@ -271,7 +304,8 @@ class Collector:
 
     def step(self):
         for name, fn in (("leases", self.ingest_leases), ("zeek_conn", self.ingest_zeek_conn),
-                         ("zeek_dns", self.ingest_zeek_dns), ("suricata", self.ingest_suricata)):
+                         ("zeek_dns", self.ingest_zeek_dns), ("suricata", self.ingest_suricata),
+                         ("groups", self.apply_groups)):
             try:
                 fn()
                 self.conn.commit()

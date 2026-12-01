@@ -25,6 +25,8 @@ AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 ProtectSystem=strict
 ReadWritePaths=/etc/unbound/unbound.conf.d
+# 0.6: publishes the Untrusted group (a list of MACs) for the collector
+ReadWritePaths=/var/lib/dazfire
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

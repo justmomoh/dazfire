@@ -6,7 +6,10 @@ The firewall state is RECONCILED from the approved rules every few seconds,
 so it self-heals (e.g. after an nftables restart empties the sets) and
 expiry/schedules don't depend on one-shot timers.
 """
+import json
 import logging
+import os
+import tempfile
 import threading
 import time
 from contextlib import closing
@@ -36,6 +39,7 @@ class Enforcer:
         self.pin = pin or PinGuard(cfg.enf_pin_file)
         self.lock = threading.RLock()
         self.last_reconcile, self.last_error = 0.0, ""
+        self._groups_written = None
 
     # ---------------- proposals ----------------
     def propose(self, intent, source, request_text=""):
@@ -146,6 +150,10 @@ class Enforcer:
                 except (ApplyError, OSError, ValueError) as e:
                     errors.append(f"{set_name}: {e}")
             try:
+                self._write_groups(want.get("dz_untrusted", set()))
+            except OSError as e:
+                errors.append(f"groups file: {e}")
+            try:
                 if self.unbound.sync(domains):
                     self.store.event(None, "dns_rules_applied", ", ".join(sorted(domains)) or "(none)")
             except (ApplyError, OSError) as e:
@@ -158,6 +166,23 @@ class Enforcer:
             self.last_error = "; ".join(errors)
             self.last_reconcile = time.time()
             self.store.c.commit()
+
+    def _write_groups(self, macs):
+        """Tell the collector (an unprivileged process) which devices are Untrusted.
+        Only MAC addresses, derived from approved rules; written atomically."""
+        path = getattr(self.cfg, "enf_groups_file", "")
+        if not path:
+            return
+        data = sorted(macs)
+        if data == self._groups_written and os.path.exists(path):
+            return
+        d = os.path.dirname(path)
+        fd, tmp = tempfile.mkstemp(prefix=".untrusted-", dir=d)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"untrusted": data}, f)
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+        self._groups_written = data
 
     def loop(self, stop):
         while not stop.is_set():

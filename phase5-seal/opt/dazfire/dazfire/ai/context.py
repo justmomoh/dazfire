@@ -41,11 +41,20 @@ def _device_by_ip(c, ip):
     return c.execute("SELECT * FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1", (ip,)).fetchone()
 
 
-NOTES = {
-    "segments": "lan = the Trusted zone (10.10.10.0/24: computers and phones); iot = the Untrusted zone "
+SEGMENTS = {
+    "advanced": "lan = the Trusted zone (10.10.10.0/24: computers and phones); iot = the Untrusted zone "
                 "(10.10.30.0/24: cameras, sensors, TVs, consoles), which the firewall blocks from starting "
                 "connections to the Trusted zone. A separate Guest zone (10.10.40.0/24) is internet-only "
-                "and is not inventoried.",
+                "and is not inventoried. A Trusted-zone device can also be moved to the Untrusted group by "
+                "an approved rule; it then shows as iot.",
+    "simple": "All devices share one network (10.10.10.0/24, simple mode). lan = the Trusted group; iot = the "
+              "Untrusted group, set by an approved rule. Untrusted devices can't reach Dazfire's dashboard or "
+              "SSH and can't use encrypted DNS, but devices on the same Wi-Fi can still talk to each other "
+              "directly: Dazfire only sees and controls traffic that passes through it (internet traffic).",
+}
+
+NOTES = {
+    "segments": SEGMENTS["advanced"],
     "nxdomain": "NXDOMAIN usually means Dazfire's DNS blocklist blocked an ad/tracker/malware domain.",
     "firewall_rules": {
         "dz-doh": "blocked: encrypted DNS (DNS-over-HTTPS) to a known public resolver, which would bypass Dazfire's DNS filtering",
@@ -59,6 +68,11 @@ NOTES = {
         "dz-in-drop": "blocked: connection to the firewall itself that isn't allowed",
     },
 }
+
+
+def set_mode(mode):
+    """Describe the network the way it is actually built (called once at AI start-up)."""
+    NOTES["segments"] = SEGMENTS.get(mode, SEGMENTS["advanced"])
 
 
 def alert_evidence(c, alert_id):

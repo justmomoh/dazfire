@@ -53,6 +53,7 @@ def make_provider(cfg):
 class Engine:
     def __init__(self, cfg, provider=None):
         self.cfg = cfg
+        context.set_mode(getattr(cfg, "mode", "advanced"))
         self.provider = provider or make_provider(cfg)
         self.log = sqlite3.connect(cfg.ai_state_db, timeout=10, check_same_thread=False)
         self.log.executescript(AI_SCHEMA)

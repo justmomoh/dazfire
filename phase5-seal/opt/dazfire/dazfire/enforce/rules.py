@@ -11,7 +11,8 @@ import ipaddress
 import re
 from datetime import datetime, timedelta
 
-TYPES = ("quarantine_device", "block_device_internet", "block_domain", "block_ip")
+TYPES = ("quarantine_device", "block_device_internet", "untrust_device", "block_domain", "block_ip")
+DEVICE_TYPES = ("quarantine_device", "block_device_internet", "untrust_device")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -20,7 +21,8 @@ MAX_MINUTES = 30 * 24 * 60
 MAX_DOMAINS = 10
 
 # Which nft set each device/IP intent fills (domains go to Unbound instead)
-NFT_SET = {"quarantine_device": "dz_quarantine", "block_device_internet": "dz_noinet", "block_ip": "dz_block_v4"}
+NFT_SET = {"quarantine_device": "dz_quarantine", "block_device_internet": "dz_noinet",
+           "untrust_device": "dz_untrusted", "block_ip": "dz_block_v4"}
 
 
 class Invalid(Exception):
@@ -101,12 +103,19 @@ def validate(conn, intent, cfg, active_cidrs=()):
     t = intent.get("type")
     if t not in TYPES:
         raise Invalid(f"unsupported action '{str(t)[:40]}'. Dazfire can only quarantine devices, "
-                      "block a device's internet, block domains, or block public IPs")
+                      "block a device's internet, move a device to the Untrusted group, block domains, "
+                      "or block public IPs")
     warnings = []
-    if t in ("quarantine_device", "block_device_internet"):
+    if t in DEVICE_TYPES:
         dev = _device(conn, intent.get("mac"), cfg.router_macs)
         params = {"device": dev}
-        if dev["segment"] == "lan":
+        if t == "untrust_device":
+            if dev["segment"] != "lan":
+                raise Invalid("that device is already Untrusted")
+            if getattr(cfg, "mode", "advanced") == "simple":
+                warnings.append("Simple mode: Untrusted devices still share your Wi-Fi, so they can reach other "
+                                "devices directly. Dazfire controls what passes through it.")
+        elif dev["segment"] == "lan":
             warnings.append("This targets a device in the TRUSTED zone. Make sure it isn't the computer you're using now.")
     elif t == "block_domain":
         raw = intent.get("domains")
@@ -150,13 +159,17 @@ ZONE_NAMES = {"lan": "TRUSTED", "iot": "UNTRUSTED"}
 
 def describe(rtype, params, minutes, sched):
     """The words the human approves. Built from validated data only."""
-    if rtype in ("quarantine_device", "block_device_internet"):
+    if rtype in DEVICE_TYPES:
         d = params["device"]
         who = (f'"{d["hostname"]}" (device-supplied name) ' if d["hostname"] else "unnamed device ") + \
               f'at {d["ip"]}, MAC {d["mac"]}, {ZONE_NAMES.get(d["segment"], d["segment"].upper())} zone'
-        what = (f"Quarantine {who}: drop ALL of its traffic through Dazfire, including existing connections"
-                if rtype == "quarantine_device" else
-                f"Block internet access for {who}; local network traffic still allowed")
+        if rtype == "quarantine_device":
+            what = f"Quarantine {who}: drop ALL of its traffic through Dazfire, including existing connections"
+        elif rtype == "block_device_internet":
+            what = f"Block internet access for {who}; local network traffic still allowed"
+        else:
+            what = (f"Move {who} to the UNTRUSTED group: no access to Dazfire's dashboard or SSH, "
+                    "encrypted-DNS bypass blocked; internet still works")
     elif rtype == "block_domain":
         what = "Block DNS for " + ", ".join(params["domains"]) + " (and all subdomains) for every device"
     else:

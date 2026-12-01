@@ -273,6 +273,15 @@ def main():
         expect("...but Trusted can still reach it locally", "dzHome", "tcp", "10.10.30.130", 7000, "OPEN")
         ns("dzR", f"nft delete element inet filter dz_noinet {{ {ps5} }}")
 
+        print("\n-- 0.6 Untrusted group on the hardware layout (a Home Wi-Fi device moved by MAC)")
+        home = ns("dzHome", "cat /sys/class/net/wlan0/address").strip()
+        ns("dzR", f"nft add element inet filter dz_untrusted {{ {home} }}")
+        expect("Grouped Untrusted (on Home Wi-Fi) -> dashboard BLOCKED", "dzHome", "tcp", "10.10.10.1", 8080, "TIMEOUT")
+        expect("Grouped Untrusted -> SSH BLOCKED", "dzHome", "tcp", "10.10.10.1", 22, "TIMEOUT")
+        expect("Grouped Untrusted -> internet still works", "dzHome", "tcp", WEB, 443, "OPEN")
+        expect("...wired Trusted PC still reaches the dashboard", "dzTP", "tcp", "10.10.10.1", 8080, "OPEN")
+        ns("dzR", f"nft delete element inet filter dz_untrusted {{ {home} }}")
+
         cnt = ns("dzR", "nft list chain inet filter forward")
         check("forward chain drop counter recorded the blocked attempts",
               bool(re.search(r"counter packets [1-9]\d* bytes \d+ drop", cnt)))
