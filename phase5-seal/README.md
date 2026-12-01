@@ -167,3 +167,21 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
 
 - **Fixed: "last seen" now reflects real activity.** A device's last-seen time used to stay at "0s ago" for as long as its DHCP lease was valid, up to 2 hours after it disconnected. It now comes from the last time the lease was granted or renewed, plus real traffic. Found on the real box: an unplugged laptop still looked active on the Isolated port.
 - **The dashboard header shows the running version.**
+
+## 8. Version 0.8: noisy-alert tuning
+
+- **"Noisy alerts" card.** An alert counts as noisy when one rule fires for one device **50 times in 24 hours or 20 times in an hour**. You can change both numbers in `[alerts]` in `dazfire.conf`. For each noisy alert the card shows the counts, the device and four buttons:
+  - **Explain:** the AI's explanation.
+  - **Limit…:** at most one alert per hour per device.
+  - **Suppress for this device…**
+  - **Keep:** hides the row in this browser for 7 days.
+- **Tuning is a new restrict-only rule type, `tune_alert`.** It goes through the enforcer and needs your approval PIN, the same as firewall rules.
+  - **Suppress** is offered only for informational and protocol-anomaly alerts: `ET INFO`, `ET POLICY`, `ET HUNTING` and Suricata's own `SURICATA …` events, and never for severity 1. Malware, trojan, command-and-control, exploit and similar alerts can only be **limited**, so a device that turns bad still shows up at least once an hour.
+  - **Suricata engine events** (sids 2200000-2299999) are about packets, not devices, so they can be tuned network-wide. Everything else is tuned for one device.
+  - **Every tune expires after 30 days.** Removing one early needs the PIN.
+  - **The signature text, severity and direction come from Dazfire's own alert records**, never from the request. A tampered page or an AI draft can't relabel an alert.
+- **How it takes effect.** The enforcer writes `/etc/suricata/dazfire/threshold.config` and signals Suricata to reload its rules. Detection keeps running during the reload.
+- **Capture fix.** NIC offloads are now turned off on the physical ports under each bridge and VLAN, not only on the bridge itself. Merged "giant" packets were showing up as `SURICATA AF-PACKET truncated packet` and `IPv4 truncated packet`: about 85% of all alerts on the real box, and packets Suricata couldn't inspect.
+- **Tests:**
+  - 78 unit tests.
+  - `tests/realpacket/e2e_tune.py`: runs the real Suricata engine over real packets with Dazfire's threshold file (4/4). Suppress silences one device but not another, Limit leaves one alert per device, and untuned rules are untouched.

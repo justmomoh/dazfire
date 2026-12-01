@@ -11,7 +11,7 @@ import ipaddress
 import re
 from datetime import datetime, timedelta
 
-TYPES = ("quarantine_device", "block_device_internet", "untrust_device", "block_domain", "block_ip")
+TYPES = ("quarantine_device", "block_device_internet", "untrust_device", "block_domain", "block_ip", "tune_alert")
 DEVICE_TYPES = ("quarantine_device", "block_device_internet", "untrust_device")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -27,6 +27,61 @@ NFT_SET = {"quarantine_device": "dz_quarantine", "block_device_internet": "dz_no
 
 class Invalid(Exception):
     pass
+
+
+# ---------------- alert tuning (0.8) ----------------
+# Suricata's own engine events (decoder/stream/app-layer anomalies) carry sids
+# 2200000-2299999; they are about packets, not a device, so they may be tuned
+# network-wide. Everything else is tuned for one device.
+ENGINE_SIDS = range(2200000, 2300000)
+# Only informational / protocol-anomaly families may be SUPPRESSED. Anything
+# else (malware, trojan, CnC, exploit, attack responses...) can only be LIMITED,
+# so a device that turns bad still shows up at least once an hour.
+SUPPRESSIBLE_PREFIXES = ("ET INFO ", "ET POLICY ", "ET HUNTING ", "SURICATA ")
+TUNE_ACTIONS = ("limit", "suppress")
+TUNE_DEFAULT_MINUTES = 30 * 24 * 60
+
+
+def tune_options(sid, signature, severity):
+    """Which tuning actions Dazfire allows for an alert (the dashboard shows only these)."""
+    sig = signature or ""
+    if severity == 1 or not sig.startswith(SUPPRESSIBLE_PREFIXES):
+        return ["limit"]
+    return ["limit", "suppress"]
+
+
+def _tune(conn, intent, cfg):
+    sid = intent.get("sid")
+    if not isinstance(sid, int) or isinstance(sid, bool) or not 1 <= sid <= 9_999_999_999:
+        raise Invalid("sid must be a Suricata signature id")
+    action = intent.get("action")
+    if action not in TUNE_ACTIONS:
+        raise Invalid("action must be limit or suppress")
+    # Signature text, severity and direction come from Dazfire's own alert records,
+    # never from the request (which could come from the AI or a tampered page).
+    row = conn.execute("SELECT signature, severity FROM alerts WHERE signature_id=? ORDER BY ts DESC LIMIT 1",
+                       (sid,)).fetchone()
+    if not row:
+        raise Invalid(f"no recorded alert with sid {sid}")
+    signature, severity = row[0] or "", row[1]
+    if action not in tune_options(sid, signature, severity):
+        raise Invalid("this alert can only be limited, not suppressed: it isn't an informational alert "
+                      "(or it is high severity), so Dazfire keeps showing it at least once an hour")
+    mac = intent.get("mac")
+    if mac in (None, ""):
+        if sid not in ENGINE_SIDS:
+            raise Invalid("choose the device to tune this alert for")
+        dev, track = None, "by_rule"
+    else:
+        dev = _device(conn, mac, cfg.router_macs)
+        ip = dev["ip"]
+        n_src = conn.execute("SELECT COUNT(*) FROM alerts WHERE signature_id=? AND src_ip=?", (sid, ip)).fetchone()[0]
+        n_dst = conn.execute("SELECT COUNT(*) FROM alerts WHERE signature_id=? AND dst_ip=?", (sid, ip)).fetchone()[0]
+        if n_src + n_dst == 0:
+            raise Invalid("that device hasn't triggered this alert")
+        track = "by_src" if n_src >= n_dst else "by_dst"
+    return {"sid": sid, "signature": signature[:200], "severity": severity, "action": action,
+            "device": dev, "track": track}
 
 
 def _device(conn, mac, router_macs):
@@ -132,6 +187,17 @@ def validate(conn, intent, cfg, active_cidrs=()):
         if broad:
             warnings.append("Blocks every subdomain of " + ", ".join(broad) + ".")
         warnings.append("Applies to the whole network. Devices using DNS-over-HTTPS can bypass DNS blocks.")
+    elif t == "tune_alert":
+        if intent.get("schedule"):
+            raise Invalid("alert tuning takes a duration, not a schedule")
+        params = _tune(conn, intent, cfg)
+        if params["action"] == "limit":
+            warnings.append("Limit applies to this alert on every device: each one still reports it at most once "
+                            "an hour.")
+        else:
+            warnings.append("Suppressed alerts aren't recorded at all while the rule is active.")
+        if not intent.get("duration_minutes") and not intent.get("schedule"):
+            intent = dict(intent, duration_minutes=TUNE_DEFAULT_MINUTES)   # tuning always expires
     else:
         cidr = _cidr(intent.get("cidr"))
         net = ipaddress.ip_network(cidr)
@@ -171,6 +237,15 @@ def describe(rtype, params, minutes, sched):
         else:
             what = (f"Move {who} to the UNTRUSTED group: no access to Dazfire's dashboard or SSH, "
                     "encrypted-DNS bypass blocked; internet still works")
+    elif rtype == "tune_alert":
+        d = params["device"]
+        sig = f'IDS alert {params["sid"]} "{params["signature"]}"'
+        if params["action"] == "suppress":
+            what = (f'Stop recording {sig} for '
+                    + (f'"{d["hostname"]}" (device-supplied name) at {d["ip"]}, MAC {d["mac"]}' if d and d["hostname"]
+                       else f'the device at {d["ip"]}, MAC {d["mac"]}' if d else "every device"))
+        else:
+            what = f"Limit {sig} to at most one alert per hour per device"
     elif rtype == "block_domain":
         what = "Block DNS for " + ", ".join(params["domains"]) + " (and all subdomains) for every device"
     else:

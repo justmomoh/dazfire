@@ -27,6 +27,8 @@ ProtectSystem=strict
 ReadWritePaths=/etc/unbound/unbound.conf.d
 # 0.6: publishes the Untrusted group (a list of MACs) for the collector
 ReadWritePaths=/var/lib/dazfire
+# 0.8: approved IDS alert tuning (Suricata threshold file; reload via signal)
+ReadWritePaths=/etc/suricata/dazfire
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

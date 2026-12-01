@@ -50,6 +50,8 @@ DEFAULTS = {
         "unbound_rules_file": "/etc/unbound/unbound.conf.d/zz-dazfire-rules.conf",
         # MACs in the Untrusted group, written by the enforcer for the collector
         "groups_file": "/var/lib/dazfire/untrusted-macs.json",
+        # Approved IDS alert tuning (0.8), read by Suricata
+        "threshold_file": "/etc/suricata/dazfire/threshold.config",
         "reconcile_interval": "15",
         "max_active": "200",
         "max_pending": "20",
@@ -73,6 +75,12 @@ DEFAULTS = {
         "min_keep_ratio": "0.5",
         "state_dir": "/etc/dazfire/doh",
         "unbound_file": "/etc/unbound/unbound.conf.d/zz-dazfire-doh.conf",
+    },
+    "alerts": {
+        # An alert becomes "noisy" (the dashboard offers Tune...) when one rule fires
+        # this often for one device: per_day in 24 h, or per_hour in the last hour.
+        "noisy_per_day": "50",
+        "noisy_per_hour": "20",
     },
     "collector": {"interval": "5", "journal": "yes"},
     "retention": {"flows_days": "7", "dns_days": "7", "alerts_days": "30", "fw_days": "30"},
@@ -120,6 +128,7 @@ class Config:
         self.enf_pin_file = e["pin_file"]
         self.enf_unbound_file = e["unbound_rules_file"]
         self.enf_groups_file = e["groups_file"]
+        self.enf_threshold_file = e["threshold_file"]
         self.enf_interval = float(e["reconcile_interval"])
         self.enf_max_active = int(e["max_active"])
         self.enf_max_pending = int(e["max_pending"])
@@ -137,6 +146,8 @@ class Config:
         self.doh_min_keep_ratio = float(d["min_keep_ratio"])
         self.doh_state_dir = d["state_dir"]
         self.doh_unbound_file = d["unbound_file"]
+        self.noisy_per_day = cp.getint("alerts", "noisy_per_day")
+        self.noisy_per_hour = cp.getint("alerts", "noisy_per_hour")
         self.web_bind = cp["web"]["bind"]
         self.web_port = cp.getint("web", "port")
         self.interval = cp.getfloat("collector", "interval")

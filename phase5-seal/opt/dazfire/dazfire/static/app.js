@@ -158,7 +158,8 @@ async function loadTables() {
 
 async function refresh() {
   try {
-    await Promise.all([loadTiles(), loadDevices(), loadTables(), loadRules().catch(rulesDown)]);
+    await Promise.all([loadTiles(), loadDevices(), loadTables(), loadNoisy().catch(() => {}),
+      loadRules().catch(rulesDown)]);
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (e) {
     $("#updated").textContent = "Update failed: " + e.message;
@@ -359,6 +360,60 @@ $("#rule-form").addEventListener("submit", async (ev) => {
     btn.disabled = false;
   }
 });
+
+// ---------------- Noisy alerts and tuning (0.8) ----------------
+// "Keep" hides a row for 7 days in this browser only (a convenience, not a rule).
+function keepUntil() {
+  try { return JSON.parse(localStorage.getItem("dz-keep") || "{}"); } catch (e) { return {}; }
+}
+function keepRow(key) {
+  const k = keepUntil();
+  k[key] = Date.now() + 7 * 86400 * 1000;
+  try { localStorage.setItem("dz-keep", JSON.stringify(k)); } catch (e) { /* storage unavailable */ }
+}
+
+async function tuneRule(g, action) {
+  try {
+    await aiPost("/api/rules/tune", { sid: g.sid, mac: g.mac || null, action });
+    await Promise.all([loadRules(), loadNoisy()]);
+    $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) {
+    $("#rule-ai").replaceChildren(el("div", "Could not propose tuning: " + e.message, "ai-warn"));
+    $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+async function loadNoisy() {
+  const rows = await api("/api/alerts/noisy");
+  const kept = keepUntil();
+  const shown = rows.filter((g) => !(kept[g.sid + "|" + (g.mac || "")] > Date.now()));
+  $("#noisy-card").classList.toggle("hidden", shown.length === 0);
+  fill("#noisy", shown.map((g) => {
+    const who = g.mac ? hostCell((g.hostname || "(no hostname)") + " · " + g.ip, "")
+                      : el("span", "every device (packet-level event)");
+    const btns = el("span", null, "btns");
+    const ex = el("button", "Explain", "small");
+    ex.addEventListener("click", () => aiRun("/api/ai/explain-alert", { id: g.last_id }, "Alert: " + g.signature, ex));
+    btns.append(ex);
+    if (g.options.includes("limit")) {
+      const b = el("button", "Limit…", "small ghost");
+      b.title = "At most one alert per hour per device, for 30 days";
+      b.addEventListener("click", () => tuneRule(g, "limit"));
+      btns.append(b);
+    }
+    if (g.options.includes("suppress")) {
+      const b = el("button", g.mac ? "Suppress for this device…" : "Suppress…", "small ghost");
+      b.title = "Stop recording this alert" + (g.mac ? " for this device" : "") + ", for 30 days";
+      b.addEventListener("click", () => tuneRule(g, "suppress"));
+      btns.append(b);
+    }
+    const keep = el("button", "Keep", "small ghost");
+    keep.title = "Leave it as is; hide this row for 7 days (this browser)";
+    keep.addEventListener("click", () => { keepRow(g.sid + "|" + (g.mac || "")); loadNoisy(); });
+    btns.append(keep);
+    return [g.count_24h, g.count_1h, sevCell(g.severity), g.signature, who, btns];
+  }), "Nothing noisy.");
+}
 
 async function manualRule(type) {
   if (!currentDevice) return;

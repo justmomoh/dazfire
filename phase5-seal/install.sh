@@ -58,6 +58,13 @@ install -m 0755 usr/local/sbin/dazfire-set-pin /usr/local/sbin/dazfire-set-pin
 for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
 done
+# 0.8: alert tuning file (the enforcer writes it; Suricata reads it) and
+# offloads under bridges: re-run Phase 2's capture setup, which does both
+if [[ -x ../phase2/capture.sh ]]; then
+  ( cd ../phase2 && ./capture.sh ) || echo "  WARN: capture.sh failed; alert tuning won't reach Suricata until it succeeds"
+elif ls -d ../phase2-* >/dev/null 2>&1; then
+  ( cd "$(ls -d ../phase2-* | head -1)" && ./capture.sh ) || echo "  WARN: capture.sh failed"
+fi
 # 0.6: network mode, from the firewall layout: no Untrusted interface = simple mode
 MODE=advanced
 grep -q '^define IOT' /etc/nftables.conf || MODE=simple

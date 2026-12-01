@@ -7,6 +7,7 @@ as nft syntax.
 import ipaddress
 import json
 import os
+import signal
 import subprocess
 import tempfile
 
@@ -65,6 +66,66 @@ class Nft:
         for e in added:
             self.add(set_name, e)
         return added, removed
+
+
+class SuricataThreshold:
+    """Dazfire-managed Suricata threshold file (approved alert tuning).
+    Suricata re-reads it when its rules reload (SIGUSR2): detection keeps running."""
+
+    def __init__(self, path, pidfile="/run/suricata.pid"):
+        self.path, self.pidfile = path, pidfile
+
+    @staticmethod
+    def render(tunes):
+        """tunes: validated params dicts. Every value is an int, a fixed keyword or a
+        validated IPv4 address, so nothing user-supplied becomes Suricata syntax."""
+        lines = ["# Managed by dazfire-enforcer (approved alert tuning). Do not edit."]
+        seen = set()
+        for t in sorted(tunes, key=lambda x: (x["sid"], x["action"], (x.get("device") or {}).get("ip") or "")):
+            sid = int(t["sid"])
+            dev = t.get("device")
+            if t["action"] == "suppress":
+                if dev:
+                    ip = str(ipaddress.IPv4Address(dev["ip"]))
+                    line = f"suppress gen_id 1, sig_id {sid}, track by_either, ip {ip}"
+                else:
+                    line = f"suppress gen_id 1, sig_id {sid}"
+            else:
+                track = t["track"] if t.get("track") in ("by_src", "by_dst", "by_rule") else "by_src"
+                line = f"threshold gen_id 1, sig_id {sid}, type limit, track {track}, count 1, seconds 3600"
+                key = ("limit", sid)
+                if key in seen:
+                    continue
+                seen.add(key)
+            if line not in lines:
+                lines.append(line)
+        return "\n".join(lines) + "\n"
+
+    def current(self):
+        try:
+            with open(self.path) as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def sync(self, tunes):
+        """Rewrite + tell Suricata to reload only if the tuning changed. Returns True if changed."""
+        text = self.render(tunes)
+        if text == self.current():
+            return False
+        d = os.path.dirname(self.path)
+        fd, tmp = tempfile.mkstemp(prefix=".dazfire-threshold-", dir=d)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, self.path)
+        try:
+            with open(self.pidfile) as f:
+                pid = int(f.read().strip())
+            os.kill(pid, signal.SIGUSR2)          # Suricata: reload rules and thresholds
+        except (OSError, ValueError):
+            pass                                  # not running: it reads the file when it starts
+        return True
 
 
 class UnboundRules:

@@ -17,7 +17,7 @@ from contextlib import closing
 from .. import db
 from ..untrusted import clean
 from . import rules as R
-from .appliers import SETS, ApplyError, Nft, UnboundRules
+from .appliers import SETS, ApplyError, Nft, SuricataThreshold, UnboundRules
 from .pin import PinGuard
 from .store import Store
 
@@ -31,11 +31,12 @@ class Refused(Exception):
 
 
 class Enforcer:
-    def __init__(self, cfg, nft=None, unbound=None, store=None, pin=None):
+    def __init__(self, cfg, nft=None, unbound=None, store=None, pin=None, suricata=None):
         self.cfg = cfg
         self.store = store or Store(cfg.enf_state_db)
         self.nft = nft or Nft()
         self.unbound = unbound or UnboundRules(cfg.enf_unbound_file)
+        self.suricata = suricata or SuricataThreshold(getattr(cfg, "enf_threshold_file", "/etc/suricata/dazfire/threshold.config"))
         self.pin = pin or PinGuard(cfg.enf_pin_file)
         self.lock = threading.RLock()
         self.last_reconcile, self.last_error = 0.0, ""
@@ -50,6 +51,16 @@ class Enforcer:
                 raise Refused("too many pending proposals; approve or reject some first", 429)
             active_cidrs = [p["params"]["cidr"] for p in self._rows("pending", "active")
                             if p["type"] == "block_ip"]
+            if isinstance(intent, dict) and intent.get("type") == "tune_alert":
+                for p in self._rows("pending", "active"):
+                    if p["type"] != "tune_alert" or p["params"]["sid"] != intent.get("sid"):
+                        continue
+                    same_dev = (p["params"].get("device") or {}).get("mac") == (intent.get("mac") or None) or \
+                        (not p["params"].get("device") and not intent.get("mac"))
+                    if p["params"]["action"] == "limit" and intent.get("action") == "limit":
+                        raise Refused("this alert is already limited (or waiting for approval)", 409)
+                    if same_dev and p["params"]["action"] == intent.get("action"):
+                        raise Refused("this alert is already tuned that way for that device", 409)
             with closing(db.connect_ro(self.cfg.db)) as c:
                 try:
                     params, minutes, sched, warnings = R.validate(c, intent, self.cfg, active_cidrs)
@@ -115,7 +126,7 @@ class Enforcer:
     def desired(self, now=None):
         now_t = time.time()
         want = {s: set() for s in SETS}
-        domains, live = set(), {}
+        domains, live, tunes = set(), {}, []
         for r in self._rows("active"):
             on = (not r["expires"] or r["expires"] > now_t) and R.schedule_active(r["schedule"], now)
             live[r["id"]] = on
@@ -123,10 +134,13 @@ class Enforcer:
                 continue
             if r["type"] == "block_domain":
                 domains.update(r["params"]["domains"])
+            elif r["type"] == "tune_alert":
+                tunes.append(r["params"])
             elif r["type"] == "block_ip":
                 want["dz_block_v4"].add(r["params"]["cidr"])
             else:
                 want[R.NFT_SET[r["type"]]].add(r["params"]["device"]["mac"])
+        self._tunes = tunes
         return want, domains, live
 
     def reconcile(self):
@@ -149,6 +163,11 @@ class Enforcer:
                         self.store.event(None, "nft_remove", f"{set_name} {e}")
                 except (ApplyError, OSError, ValueError) as e:
                     errors.append(f"{set_name}: {e}")
+            try:
+                if self.suricata.sync(getattr(self, "_tunes", [])):
+                    self.store.event(None, "ids_tuning_applied", f"{len(self._tunes)} tuning rule(s)")
+            except (OSError, ValueError) as e:
+                errors.append(f"ids tuning: {e}")
             try:
                 self._write_groups(want.get("dz_untrusted", set()))
             except OSError as e:

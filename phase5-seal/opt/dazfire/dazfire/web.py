@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 from . import __version__
 from . import db
 from .config import Config
+from .enforce.rules import ENGINE_SIDS, tune_options
 
 log = logging.getLogger("dazfire.web")
 STATIC = Path(__file__).parent / "static"
@@ -121,6 +122,53 @@ class Api:
             elif net == "lan":
                 out["untrusted_group" if seg == "iot" else "trusted"] += 1
         return out
+
+    def noisy(self, qs, tuned=()):
+        """Alerts firing often for one device (or, for Suricata engine events, at all).
+        Noise is not proof of harmlessness: the dashboard shows these with an
+        Explain button, and tuning still needs the approval PIN."""
+        now = time.time()
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT signature_id, signature, MIN(severity) AS sev, src_ip, dst_ip, COUNT(*) AS n, "
+                "SUM(ts > ?) AS n1h, MAX(id) AS last_id, MAX(ts) AS last_ts FROM alerts WHERE ts > ? "
+                "GROUP BY signature_id, src_ip, dst_ip", (now - 3600, now - 86400)).fetchall()
+            groups = {}
+            for r in rows:
+                sid = r["signature_id"]
+                if sid is None:
+                    continue
+                if sid in ENGINE_SIDS:
+                    ip = None
+                elif self.cfg.segment(r["src_ip"]):
+                    ip = r["src_ip"]
+                elif self.cfg.segment(r["dst_ip"]):
+                    ip = r["dst_ip"]
+                else:
+                    continue
+                g = groups.setdefault((sid, ip), {"sid": sid, "signature": r["signature"], "severity": r["sev"],
+                                                  "ip": ip, "count_24h": 0, "count_1h": 0, "last_id": 0, "last_ts": 0})
+                g["count_24h"] += r["n"]
+                g["count_1h"] += r["n1h"] or 0
+                g["last_id"], g["last_ts"] = max(g["last_id"], r["last_id"]), max(g["last_ts"], r["last_ts"])
+                if r["sev"] is not None and (g["severity"] is None or r["sev"] < g["severity"]):
+                    g["severity"] = r["sev"]
+            out = []
+            for (sid, ip), g in groups.items():
+                if g["count_24h"] < self.cfg.noisy_per_day and g["count_1h"] < self.cfg.noisy_per_hour:
+                    continue
+                dev = c.execute("SELECT mac, hostname, segment FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1",
+                                (ip,)).fetchone() if ip else None
+                g["mac"] = dev["mac"] if dev else None
+                g["hostname"] = dev["hostname"] if dev else None
+                g["segment"] = dev["segment"] if dev else None
+                if ip and not dev:
+                    continue
+                if (sid, g["mac"]) in tuned or (sid, "limit") in tuned:
+                    continue
+                g["options"] = tune_options(sid, g["signature"], g["severity"])
+                out.append(g)
+        return sorted(out, key=lambda g: -g["count_24h"])[:30]
 
     def devices(self, qs):
         with self.conn() as c:
@@ -303,6 +351,21 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/rules":
             code, obj = enf_call(self.api.cfg, "GET", "/rules")
             return self._json(code, obj)
+        if u.path == "/api/alerts/noisy":
+            tuned = set()
+            code, ov = enf_call(self.api.cfg, "GET", "/rules")
+            if code == 200:
+                for r in ov.get("pending", []) + ov.get("active", []):
+                    if r.get("type") == "tune_alert":
+                        p = r.get("params") or {}
+                        tuned.add((p.get("sid"), (p.get("device") or {}).get("mac")))
+                        if p.get("action") == "limit":
+                            tuned.add((p.get("sid"), "limit"))
+            try:
+                return self._json(200, self.api.noisy({}, tuned))
+            except Exception:
+                log.exception("noisy alerts failed")
+                return self._json(500, {"error": "internal error"})
         if u.path in FILES:
             name, ctype = FILES[u.path]
             return self._send(200, (STATIC / name).read_bytes(), ctype)
@@ -326,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return
         path = urlparse(self.path).path
-        if path not in AI_POST and path not in ENF_POST and path not in ("/api/rules/request", "/api/rules/manual"):
+        if path not in AI_POST and path not in ENF_POST and path not in ("/api/rules/request", "/api/rules/manual",
+                                                                          "/api/rules/tune"):
             return self._json(405, {"error": "read-only"})
         # CSRF defence: a cross-site form/image can't add custom headers or a JSON
         # content type without a CORS preflight, which this server never approves.
@@ -359,6 +423,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(text, str) or not text.strip() or len(text) > 500:
                 return self._json(400, {"error": "describe what to block (max 500 characters)"})
             code, obj = rules_request(cfg, text.strip())
+        elif path == "/api/rules/tune":  # dashboard Tune... buttons; the enforcer re-validates everything
+            sid, mac, action = payload.get("sid"), payload.get("mac"), payload.get("action")
+            code, obj = enf_call(cfg, "POST", "/propose", {
+                "intent": {"type": "tune_alert", "sid": sid, "mac": mac, "action": action}, "source": "manual",
+                "request_text": "dashboard Tune button"})
         else:  # /api/rules/manual: dashboard buttons, no AI involved
             if payload.get("type") not in MANUAL_TYPES:
                 return self._json(400, {"error": "unsupported"})
