@@ -10,8 +10,11 @@ set -euo pipefail
 CONF=/etc/dazfire/dazfire.conf
 show() {
   echo "DoH/DoT policy:"
-  echo "  blocked: $(nft list set inet filter dz_doh_block_if | sed -n 's/.*elements = { \(.*\) }/\1/p')"
-  echo "  watched: $(nft list set inet filter dz_doh_watch_if | sed -n 's/.*elements = { \(.*\) }/\1/p')"
+  # JSON, not text: nft wraps sets of 3+ elements over several lines (found on the real box)
+  elems() { nft -j list set inet filter "$1" | python3 -c 'import json,sys; print(", ".join(e for o in json.load(sys.stdin)["nftables"] if "set" in o for e in o["set"].get("elem", []) if isinstance(e, str)))'; }
+  echo "  blocked: $(elems dz_doh_block_if)"
+  echo "  watched: $(elems dz_doh_watch_if)"
+  echo "  plus the Untrusted group (by MAC): $(nft -j list set inet filter dz_untrusted 2>/dev/null | python3 -c 'import json,sys; print(sum(len(o["set"].get("elem",[])) for o in json.load(sys.stdin)["nftables"] if "set" in o))' 2>/dev/null || echo 0) device(s)"
   echo "  resolver IPs in list: $(nft -j list set inet filter dz_doh_v4 | python3 -c 'import json,sys; print(sum(len(o["set"].get("elem",[])) for o in json.load(sys.stdin)["nftables"] if "set" in o))')"
 }
 if [[ $# -eq 0 ]]; then show; exit 0; fi

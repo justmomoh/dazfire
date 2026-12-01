@@ -233,5 +233,13 @@ class TestSeparationSummary(unittest.TestCase):
         self.assertEqual(s["separation"], {"untrusted_network": 2, "untrusted_group": 1, "isolated": 1, "trusted": 1})
 
 
+class TestPackage(unittest.TestCase):
+    def test_version_present(self):
+        """The installer prints dazfire.__version__ (0.6 shipped an empty __init__.py by mistake)."""
+        import re
+        import dazfire
+        self.assertRegex(getattr(dazfire, "__version__", ""), r"^\d+\.\d+\.\d+$")
+
+
 if __name__ == "__main__":
     unittest.main()
