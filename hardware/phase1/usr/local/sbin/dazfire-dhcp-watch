@@ -6,7 +6,7 @@
 # emergencies) would never get DHCP until Kea restarts. This watcher sees the
 # link come up and restarts Kea (leases are kept). Found on the real hardware.
 #
-# Zone interfaces are read from /etc/nftables.conf (LAN, IOT, GUEST, MGMT).
+# Zone interfaces are read from /etc/nftables.conf (LAN, IOT, GUEST, ISO, MGMT).
 set -uo pipefail
 
 NFT_CONF="${DAZFIRE_NFT_CONF:-/etc/nftables.conf}"
@@ -14,7 +14,7 @@ RESTART_CMD="${DAZFIRE_KEA_RESTART:-systemctl restart kea-dhcp4-server}"
 SETTLE="${DAZFIRE_SETTLE:-3}"         # seconds to let the bridge start forwarding
 MIN_GAP="${DAZFIRE_MIN_GAP:-10}"      # never restart Kea more than once per this many seconds
 
-mapfile -t ZONES < <(sed -nE 's/^define (LAN|IOT|GUEST|MGMT) *= *"([a-zA-Z0-9._-]{1,15})".*/\2/p' "$NFT_CONF")
+mapfile -t ZONES < <(sed -nE 's/^define (LAN|IOT|GUEST|ISO|MGMT) *= *"([a-zA-Z0-9._-]{1,15})".*/\2/p' "$NFT_CONF")
 (( ${#ZONES[@]} )) || { echo "no zone interfaces found in $NFT_CONF" >&2; exit 1; }
 
 is_up() { [[ "$(cat "/sys/class/net/$1/operstate" 2>/dev/null)" == up ]]; }

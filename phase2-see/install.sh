@@ -199,6 +199,10 @@ for _ in $(seq 1 20); do [[ -f /var/lib/dazfire/dazfire.db ]] && break; sleep 1;
 [[ -f /var/lib/dazfire/dazfire.db ]] || fail "collector did not create its database (journalctl -u dazfire-collector)"
 systemctl restart dazfire-web
 
+# ---------------------------------------------------------------- every zone
+say "Packet capture for every monitored zone (Trusted, Untrusted, Isolated)"
+./capture.sh || fail "capture.sh failed (see above)"
+
 # ---------------------------------------------------------------- firewall
 say "Allowing the dashboard (TCP 8080) from the LAN only"
 backup /etc/nftables.conf

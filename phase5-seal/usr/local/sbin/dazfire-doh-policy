@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Show or change the LAN's DoH/DoT policy. IoT, Guest and the Untrusted group are always blocked.
+# Show or change the LAN's DoH/DoT policy. Untrusted, Guest, Isolated and the Untrusted group are always blocked.
 #   sudo dazfire-doh-policy              # show
 #   sudo dazfire-doh-policy lan block    # LAN: reject encrypted DNS bypass
 #   sudo dazfire-doh-policy lan log      # LAN: allow, but log it (default)
@@ -23,8 +23,9 @@ IOT=$(sed -nE 's/^define IOT *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
 # Untrusted and Guest interfaces are always blocked. Simple mode has neither
 # (one flat network): there the Untrusted group is blocked by MAC instead.
 GUEST=$(sed -nE 's/^define GUEST *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
+ISO=$(sed -nE 's/^define ISO *= *"([^"]+)".*/\1/p' /etc/nftables.conf)
 ALWAYS=""
-for i in "$IOT" "$GUEST"; do
+for i in "$IOT" "$GUEST" "$ISO"; do
   [[ -z $i ]] && continue
   [[ $i =~ ^[a-zA-Z0-9._-]{1,15}$ ]] || { echo "bad interface name '$i' in /etc/nftables.conf"; exit 1; }
   ALWAYS+="${ALWAYS:+, }\"$i\""

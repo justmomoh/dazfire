@@ -17,13 +17,14 @@ DEFAULTS = {
         "iot_if": "ens35",
         "lan_net": "10.10.10.0/24",
         "iot_net": "10.10.30.0/24",
-        "router_ips": "10.10.10.1,10.10.30.1",
+        "iso_net": "10.10.50.0/24",       # Isolated port (0.7): internet only
+        "router_ips": "10.10.10.1,10.10.30.1,10.10.50.1",
         "router_macs": "",
         # simple   = one flat network (any Wi-Fi router in AP mode); groups by MAC
         # advanced = separate Trusted/Untrusted/Guest networks (VLAN access point)
         "mode": "advanced",
         # DHCP search domains: "x.com.lan.dazfire.home" is a resolver retry, not a real lookup
-        "search_domains": "lan.dazfire.home,iot.dazfire.home",
+        "search_domains": "lan.dazfire.home,iot.dazfire.home,iso.dazfire.home",
     },
     "web": {"bind": "10.10.10.1", "port": "8080",
             # Host headers accepted (DNS-rebinding protection); any port
@@ -90,6 +91,7 @@ class Config:
         self.suricata_eve = cp["paths"]["suricata_eve"]
         self.lan_net = ipaddress.ip_network(cp["network"]["lan_net"])
         self.iot_net = ipaddress.ip_network(cp["network"]["iot_net"])
+        self.iso_net = ipaddress.ip_network(cp["network"]["iso_net"])
         self.router_ips = {s.strip() for s in cp["network"]["router_ips"].split(",") if s.strip()}
         # Dazfire's own interface MACs. A packet the router forwards leaves with the
         # ROUTER's MAC as source, so these must never be treated as device MACs.
@@ -142,7 +144,7 @@ class Config:
         self.retention = {k: cp.getint("retention", k) for k in cp["retention"]}
 
     def segment(self, ip):
-        """Return 'lan', 'iot' or None for an IP string."""
+        """Return 'lan', 'iot', 'iso' or None for an IP string."""
         try:
             addr = ipaddress.ip_address(ip)
         except (ValueError, TypeError):
@@ -151,4 +153,6 @@ class Config:
             return "lan"
         if addr in self.iot_net:
             return "iot"
+        if addr in self.iso_net:
+            return "iso"
         return None

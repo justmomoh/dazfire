@@ -102,7 +102,23 @@ class Api:
                 "doh_seen_24h": one("SELECT COUNT(*) FROM fw_events WHERE ts > ? "
                                     "AND prefix IN ('dz-doh-seen','dz-dot-seen')", day),
                 "doh": doh_status(self.cfg),
+                "separation": self.separation(c),
             }
+
+    def separation(self, c):
+        """What the network is doing, observed rather than configured: devices on the
+        Untrusted network (a VLAN access point is tagging), devices in the Untrusted
+        group (by MAC, still on the Trusted network), and devices on the Isolated port."""
+        out = {"untrusted_network": 0, "untrusted_group": 0, "isolated": 0, "trusted": 0}
+        for ip, seg in c.execute("SELECT ip, segment FROM devices").fetchall():
+            net = self.cfg.segment(ip)
+            if net == "iot":
+                out["untrusted_network"] += 1
+            elif net == "iso":
+                out["isolated"] += 1
+            elif net == "lan":
+                out["untrusted_group" if seg == "iot" else "trusted"] += 1
+        return out
 
     def devices(self, qs):
         with self.conn() as c:

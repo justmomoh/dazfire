@@ -62,7 +62,7 @@ function fill(tableSel, rows, emptyText) {
   });
 }
 
-const ZONE_NAMES = { lan: "Trusted", iot: "Untrusted" };
+const ZONE_NAMES = { lan: "Trusted", iot: "Untrusted", iso: "Isolated" };
 function segBadge(seg) { return el("span", ZONE_NAMES[seg] || seg || "?", "seg " + (seg || "")); }
 
 function hostCell(name, flags) {
@@ -77,6 +77,16 @@ function hostCell(name, flags) {
 function sevCell(s) { return el("span", s ?? "—", "sev" + (s || 3)); }
 function mono(t) { return el("span", t, "mono"); }
 
+function sepText(p) {
+  if (!p) return "—";
+  const parts = [];
+  if (p.untrusted_network) parts.push(p.untrusted_network + " on Untrusted Wi-Fi");
+  if (p.untrusted_group) parts.push(p.untrusted_group + " in Untrusted group");
+  if (p.isolated) parts.push(p.isolated + " isolated");
+  if (!p.untrusted_network) parts.push("no VLAN access point seen: groups only");
+  return parts.join(" · ");
+}
+
 async function loadTiles() {
   const s = await api("/api/summary");
   const tiles = [
@@ -89,6 +99,7 @@ async function loadTiles() {
     ["DoH protection", s.doh && s.doh.installed
       ? s.doh.ips + " IPs · " + s.doh.domains + " names" + (s.doh.errors ? " (update errors)" : "")
       : "not set up", s.doh && s.doh.installed && !s.doh.errors ? "" : "warn"],
+    ["Network separation", sepText(s.separation), s.separation && s.separation.untrusted_network ? "" : "warn"],
     ["Connections (24h)", s.flows_24h], ["DNS lookups (24h)", s.dns_24h], ["NXDOMAIN (24h)", s.dns_nx_24h],
   ];
   try {

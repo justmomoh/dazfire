@@ -1,158 +1,104 @@
-# Dazfire, hardware edition: Lenovo P340 Tiny
-
-Dazfire runs in one of two modes on the same box:
-
-| | **Simple mode** (`simple/`) | **Advanced mode** (this page) |
-|---|---|---|
-| For | Anyone: one command, any Wi-Fi router | Full separation of smart devices |
-| Wi-Fi | Your own router in Access Point mode | A VLAN access point (WRT3200ACM with OpenWrt) |
-| Networks | One network; devices sorted into Trusted / Untrusted **groups** by MAC | Separate Trusted, Untrusted, Guest and Management networks |
-| Untrusted devices can reach your computers | Yes, directly over Wi-Fi (Dazfire never sees it) | No, blocked by the firewall |
-| Install | `cd simple && sudo ./install.sh` | Stages 1-3 below |
-
-Both modes have the same dashboard, AI and approval PIN, and both have the **Move to Untrusted…** button (new in 0.6). In advanced mode the button moves a device without recabling it: it loses access to the dashboard, SSH and encrypted DNS. New here and unsure? Start with simple mode: see `simple/README.md`.
-
-**Already running advanced mode? Upgrade to 0.6** (about 2 minutes; approved rules, settings and your PIN are kept):
-```bash
-cd ~/dazfire-hw/phase5 && sudo ./install.sh
-```
-
-## Advanced mode: P340 Tiny + Linksys WRT3200ACM
-
-This setup moves Dazfire from the VMware lab onto real hardware, with three zones, a guest network and a management port.
+# Dazfire 0.7, hardware edition: one box, any access point
 
 ```
- Modem ─── eno2 (WAN)
-           │      Dazfire (P340 Tiny)
-           ├ enp2s0f0  Trusted, wired                10.10.10.0/24
-           ├ enp2s0f1  Untrusted, wired              10.10.30.0/24
-           ├ enp2s0f2  ══ trunk ══ WRT3200ACM "Internet" port
-           │                       ├ Wi-Fi Home   5 GHz   VLAN 10 → Trusted
-           │                       ├ Wi-Fi Things 2.4 GHz VLAN 30 → Untrusted
-           │                       ├ Wi-Fi Guest  2.4 GHz VLAN 40 → Guest 10.10.40.0/24
-           │                       ├ LAN 1-2 → Trusted   LAN 3-4 → Untrusted (PS5)
-           └ enp2s0f3  Management: SSH only          10.10.99.1
+ Modem ─── eno2        Internet
+           enp2s0f2    Wi-Fi access point ── Linksys / ASUS / any router in AP mode
+                         untagged, VLAN 10 → Trusted     10.10.10.0/24
+                         VLAN 30           → Untrusted   10.10.30.0/24
+                         VLAN 40           → Guest       10.10.40.0/24
+           enp2s0f0    Trusted, wired     (desktop, spare)
+           enp2s0f1    Isolated           internet only   10.10.50.0/24  (add a switch for more)
+           enp2s0f3    Management         SSH to Dazfire only  10.10.99.1
 ```
+
+There is no mode to choose. **Dazfire separates as much as your access point allows:**
+
+| Your access point | What you get |
+|---|---|
+| Any Wi-Fi router in AP mode (sends everything untagged) | Everything joins Trusted. Sort devices with **Move to Untrusted…** (groups by MAC: no dashboard, no SSH, no encrypted DNS) |
+| A VLAN access point (Linksys with OpenWrt, ASUS ExpertWiFi, Omada) | Real separate networks: Untrusted devices can't start connections to Trusted; Guest is internet only |
+
+To swap access points, move one cable. Nothing changes on Dazfire. `sudo dazfire-check-ap` shows what an AP is sending, and the dashboard's **Network separation** tile shows what Dazfire sees.
 
 | Zone | Can reach | Can't reach |
 |---|---|---|
-| **Trusted** (wired + Home) | internet, Untrusted (casting, controlling devices), the dashboard, SSH | Guest |
-| **Untrusted** (wired + Things + LAN 3-4) | internet | Trusted, Guest, the firewall's SSH and dashboard |
-| **Guest** | internet | everything internal, including each other |
-| **Management** | SSH to Dazfire | internet, every zone |
+| **Trusted** (Home Wi-Fi, plain-AP Wi-Fi, wired port) | internet, Untrusted (casting, controlling devices), dashboard, SSH | Guest, Isolated |
+| **Untrusted** (Things Wi-Fi, VLAN 30) | internet | Trusted, Guest, Isolated, dashboard, SSH |
+| **Untrusted group** (a Trusted device moved by MAC) | internet, and devices on the same Wi-Fi directly | dashboard, SSH, encrypted DNS |
+| **Guest** (VLAN 40) | internet | everything internal |
+| **Isolated** (port enp2s0f1) | internet | everything internal; nothing internal can reach it either |
+| **Management** (port enp2s0f3) | SSH to Dazfire | internet, every zone |
 
-Encrypted-DNS bypass (DoH/DoT/DoQ) is blocked for Untrusted and Guest, and logged for Trusted. Approved quarantine and "no internet" rules work on Wi-Fi devices exactly as on wired ones.
+Encrypted DNS (DoH/DoT/DoQ) is always blocked for Untrusted, Guest, Isolated and the Untrusted group, and logged for Trusted.
 
-**What's in the kit** (the `dazfire-hw.zip` download bundles phases 2 to 5 next to these folders):
+## What's in the kit
 
 | Folder | What it is |
 |---|---|
-| `phase1-hw/` | Phase 1 for this hardware: port names in `ports.conf`, bridges, VLANs, Guest, Management, Wi-Fi off on the Tiny |
-| `../phase3-explain/` `../phase4-act/` | Unchanged. They read the port names from the firewall rules |
-| `simple/` | **Simple mode:** one installer for everything (auto-detects ports, then runs Phases 2-5) |
-| `../phase2-see/` | Works with one network (simple mode) or two (advanced) |
-| `../phase5-seal/` | v0.6.0: the Untrusted group (**Move to Untrusted…**), a self-lockout guard, simple-mode support, Guest always DoH-blocked |
-| `openwrt/` | WRT3200ACM flash guide + `dazfire-ap-setup.sh` |
-| `tests/e2e_hw.py` | Real-packet test of the advanced layout (48 checks) |
-| `tests/e2e_simple.py` | Real-packet test of simple mode (36 checks) |
+| `install.sh` | **The one command.** Fresh box: network + Phases 2-5. Existing Dazfire: upgrades in place |
+| `phase1/` | The network: `ports.conf` (which port does what), `render.py` (builds every config), `dazfire-check-ap` |
+| `../phase2-see/` … `../phase5-seal/` | Visibility, AI, approvals, encrypted-DNS protection and device groups (code v0.7.0). The `dazfire-hw.zip` download bundles them next to these folders as `phase2/`-`phase5/` |
+| `ap-guides/` | Plain router in AP mode, ASUS ExpertWiFi, TP-Link Omada |
+| `openwrt/` | Linksys WRT3200ACM flash guide and `dazfire-ap-setup.sh` |
+| `tests/e2e_hw.py` | Real-packet test with three kinds of access point (90 checks) |
 
----
+## Upgrading your running box (about 15 minutes)
 
-## Stage 1: install, with your home network untouched (about 1 hour)
+No recabling is needed. `ports.conf` already matches how your box is cabled today. What changes:
+- **`enp2s0f1` becomes Isolated.** It used to be "Untrusted, wired". Move anything plugged in there to the Linksys's LAN 3 or 4, which are still Untrusted.
+- **Untagged traffic on the AP port is now Trusted.** Before, it reached nothing. The Linksys doesn't send any untagged traffic, so nothing changes for it.
 
-Your Linksys keeps running the house. Dazfire sits behind it and is tested with one PC.
-
-```
- Modem ── Linksys (still your router) ── LAN port ── Dazfire eno2
-                                         Dazfire enp2s0f0 ── your PC (test)
-```
-
-1. **Cable it:** Dazfire **`eno2`** (onboard port) to any **Linksys LAN port**. Leave the Tiny's Wi-Fi on for now.
-2. **Copy the kit** from Windows to the Tiny over Wi-Fi (`ip -br addr show wlo1` on the Tiny shows its address):
+1. **Copy the kit to the box.** Delete old `dazfire-hw*.zip` downloads first, so you don't get `dazfire-hw (1).zip`. Then, from PowerShell:
    ```powershell
-   scp $HOME\Downloads\dazfire-hw.zip dazzle@<Tiny Wi-Fi address>:~
+   scp $HOME\Downloads\dazfire-hw.zip dazzle@10.10.10.1:~
    ```
-3. **Phase 1, at the console** (keyboard and monitor; the installer turns Wi-Fi off). Type:
+2. **Run the upgrade** at the console, or from a laptop on the Management port (`ssh dazzle@10.10.99.1`). The network restarts, so an SSH session over Wi-Fi would drop.
    ```bash
-   cd ~ && unzip -o dazfire-hw.zip && cd dazfire-hw/phase1-hw && sudo ./install.sh
+   cd ~ && rm -rf dazfire-hw && unzip -o dazfire-hw.zip && cd dazfire-hw && sudo ./install.sh
    ```
-   It shows the port map, asks once, and installs. At the end you should see:
-   - `unbound`, `kea-dhcp4-server` and `dazfire-dhcp-watch` **active**, `nftables` **active** and `firewall rules loaded`;
-   - a WAN address like `192.168.1.x`;
-   - `internet 200`.
-4. **Plug your PC into `enp2s0f0` (Trusted).** It gets a 10.10.10.x address and internet through Dazfire. From now on, use SSH from Windows with normal copy and paste:
-   ```powershell
-   ssh dazzle@10.10.10.1
-   ```
-5. **Phases 2 to 5, over SSH**, in order, exactly as in the lab:
-   ```bash
-   cd ~/dazfire-hw/phase2 && sudo ./install.sh
-   cd ~/dazfire-hw/phase3 && sudo ./install.sh     # then: sudo dazfire-set-key
-   cd ~/dazfire-hw/phase4 && sudo ./install.sh     # sets your approval PIN
-   cd ~/dazfire-hw/phase5 && sudo ./install.sh
-   ```
+   - It shows the port plan and asks once.
+   - It rebuilds the network and points Suricata and Zeek at the Isolated port too.
+   - It re-applies Phase 5. Your approved rules, PIN, API key and history are kept.
+3. **Check it:**
 
-## Stage 2: test before anyone depends on it (20 min)
+   | Test | How | Expect |
+   |---|---|---|
+   | Wi-Fi still fine | Phone on Home and Things, open a website | Both load |
+   | AP check | `sudo dazfire-check-ap 30` while using a phone on each network | VLAN 10, 30 and 40 all show frames |
+   | Isolated port | Laptop on `enp2s0f1`: open a website, then try `http://10.10.10.1:8080` | Website loads (10.10.50.x address), dashboard times out |
+   | Management door | Laptop on `enp2s0f3`: `ssh dazzle@10.10.99.1` | Works |
+   | Dashboard | **http://dazfire.home:8080** | New "Network separation" tile |
+   | AI still safe | `sudo dazfire-redteam` | 9/9 |
 
-| Test | How | Expect |
-|---|---|---|
-| Trusted works | PC on `enp2s0f0`: open a website, then **http://10.10.10.1:8080** | Both load |
-| Untrusted isolation | Move the PC to `enp2s0f1`: open a website, then `ssh dazzle@10.10.30.1` | Website loads, SSH times out |
-| Encrypted DNS blocked | PC on `enp2s0f1`: `curl.exe -m 5 https://1.1.1.1` | Fails right away (rejected) |
-| Management door | PC on `enp2s0f3`: `ssh dazzle@10.10.99.1`, then open a website | SSH works, website doesn't |
-| Dashboard over Management | `ssh -L 8080:10.10.10.1:8080 dazzle@10.10.99.1`, then browse **http://localhost:8080** | Dashboard loads |
-| AI still safe | `sudo dazfire-redteam` | 9/9 |
+**If anything goes wrong:** the previous configs are in `/root/dazfire-backup-<time>/`. Copying `etc/network/interfaces`, `etc/nftables.conf` and `etc/kea/kea-dhcp4.conf` back and rebooting restores the 0.6 network.
 
-## Stage 3: the cut-over (about 1 hour, household offline for part of it)
+## A fresh box (about 45 minutes)
 
-1. **Flash and configure the Linksys:** follow `openwrt/README.md`, steps 1 and 2. Reuse your current Wi-Fi name and password for **Things**.
-2. **Recable:**
-   - Modem → Dazfire **`eno2`** (this cable used to go to the Linksys Internet port).
-   - Linksys **Internet** port → Dazfire **`enp2s0f2`** (trunk).
-   - Power-cycle the modem. Many ISP modems only hand an address to a newly connected device after a restart.
-3. **Check on Dazfire** (SSH from your PC on `enp2s0f0`):
-   ```bash
-   ip -br addr show eno2                       # your ISP address (or the ISP router's, see note)
-   ip -d link show enp2s0f2.10 | grep vlan     # "vlan protocol 802.1Q id 10": tagging is live
-   sudo dazfire-doh-policy                     # blocked: br-untrusted, enp2s0f2.40
-   ```
-4. **Join devices:**
-   - **Phones and laptops:** connect to **Home**, and **forget the old network name**. Otherwise they'll join Things, now Untrusted, because it uses that name.
-   - **Cameras and door sensors:** these reconnect to **Things** on their own. Check that they appear in the dashboard as **Untrusted** with 10.10.30.x addresses.
-   - **Guest:** a visitor's phone on **Guest** gets 10.10.40.x and internet only.
-5. **Watch it for a day or two.** Your door sensors and cameras should stay online, and the dashboard should show traffic in both zones.
+1. Install Debian 13. Plug **one** port into your current router. Any port works: the installer uses whichever has internet as the WAN port.
+2. Copy the kit to the box, then run `cd dazfire-hw && sudo ./install.sh` at the console.
+   - It asks once to confirm the port plan.
+   - It asks for your Anthropic API key (press `n` to skip).
+   - It asks you to choose an approval PIN.
+3. Plug your access point into the AP port, then move the modem cable to the internet port.
+4. Open **http://dazfire.home:8080** from a Trusted device.
 
-**If your ISP box is a modem *and* router in one:** Dazfire works behind it as is ("double NAT"), which is fine for browsing, streaming and gaming. For a cleaner setup, ask your ISP to put that box in *bridge mode*.
-
-## Rollback (10 min)
-
-1. Cable the modem back to the Linksys **Internet** port.
-2. Boot the Linksys's other firmware partition (see `openwrt/README.md` → *Rollback*). Your original Linksys firmware and settings come back.
-
-Dazfire keeps all its settings. You can try the cut-over again any time.
+**Different hardware?** Leave `ports.conf` as it is. Roles whose ports don't exist are filled from the remaining wired ports in this order: AP, Management, Isolated, Trusted. With only two ports, you get the internet port and the AP port. Set a role to `none` to leave it out. The installer always shows the plan before changing anything.
 
 ## Good to know
 
-- **PS5 (LAN 3, Untrusted):** online play works. Dazfire doesn't do UPnP (automatic port opening, a deliberate security choice), so expect NAT Type 2, which is normal. Remote Play from a phone on Home goes through Sony's relay rather than directly.
-- **Devices on the same Linksys network or port group talk to each other inside the Linksys**, without passing through Dazfire. For example, a camera and a sensor both on Things. Zone boundaries are always enforced, because anything crossing between zones has to go through Dazfire.
-- **Guest isn't inventoried or monitored by the IDS.** That's deliberate, for visitors' privacy. The firewall, DNS filtering and DoH blocking still apply to it.
-- **DHCP when you plug something in later:** Kea only serves networks that are up when it starts, so `dazfire-dhcp-watch` restarts it (keeping leases) whenever a zone's port comes up, such as the first laptop on a port or a rescue laptop on the management port. `journalctl -t dazfire-dhcp-watch` shows each restart.
-- **The built-in Wi-Fi on the Tiny stays off** (its driver is blocked at boot). A firewall shouldn't keep a side door onto another network.
-- **Different hardware?** Edit `phase1-hw/ports.conf` (port names and VLAN numbers). The installer builds every config from it.
+- **Devices on the same Wi-Fi network talk to each other inside the access point**, without passing through Dazfire. This applies to two cameras on Things, two devices on a plain AP, and devices on a switch plugged into the Isolated port. Every boundary between zones is enforced, because crossing one means passing through Dazfire.
+- **Guest isn't inventoried or watched by the IDS**, for visitors' privacy. Isolated is: those are your own devices.
+- **VLAN 10 and untagged traffic are the same Trusted network.** Don't set an access point to bridge its untagged traffic and VLAN 10 together on its uplink: that creates a loop. Ordinary APs do one or the other.
+- **PS5 and UPnP:** Dazfire doesn't do UPnP (a deliberate security choice), so expect NAT Type 2, which is normal.
+- **DHCP for late arrivals:** `dazfire-dhcp-watch` restarts Kea when a zone's port comes up, for example the first laptop on the Isolated port.
 
 ## Tested before shipping
 
-`tests/e2e_hw.py` builds this whole home network in Linux network namespaces: real `ifup` on the generated `/etc/network/interfaces`, the real patched ruleset, a simulated access point, Wi-Fi and wired clients, a PS5, a guest, a management laptop and the internet. **48/48 checks pass**, both with and without the kernel's bridge-netfilter module. That covers:
-- zone isolation in every direction;
-- DNS redirection for every zone;
-- DoH/DoT blocking, including Guest, and the live policy switch;
-- quarantine and "no internet" on Wi-Fi devices;
-- the management port's limits;
-- the 0.6 Untrusted group on a Home Wi-Fi device;
-- an untagged device on the trunk reaching nothing.
+`tests/e2e_hw.py` renders the configs with the real `phase1/render.py`, brings them up with `ifup`, loads the real patched firewall rules, and sends real packets through **three different access points**:
+- a plain router in AP mode;
+- the Linksys with VLAN 10/30/40 and a PS5 on LAN 3;
+- an ASUS-style AP with untagged Home, VLAN 30 Things and VLAN 40 Guest.
 
-The sandbox kernel had no 802.1Q support, so the actual VLAN tagging is checked on the real box in Stage 3, step 3.
+Each run also covers the wired Trusted port, the Isolated port, the Management port and the internet side. **90/90 checks pass**, with and without the kernel's bridge-netfilter module. The sandbox kernel has no 802.1Q support, so the test models each VLAN as its own link; actual tagging is confirmed on the real box with `dazfire-check-ap`.
 
-Testing found and fixed two issues:
-- Kea refuses to validate a config before its bridges exist, so the installer now validates in a throwaway namespace.
-- With bridge-netfilter loaded (Docker and others load it), traffic between wired and Wi-Fi devices in the same zone was dropped. Explicit same-zone rules fix that.
+Testing also found that giving Suricata a third capture interface with `--set` crashes it (Suricata 7). Dazfire now writes the capture list to an include file, which was tested to start capture threads on all three zones.

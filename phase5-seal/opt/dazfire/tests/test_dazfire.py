@@ -213,5 +213,25 @@ class TestLockoutGuard(unittest.TestCase):
             web.enf_call = orig
 
 
+class TestSeparationSummary(unittest.TestCase):
+    """0.7: the dashboard reports what the network is actually doing."""
+
+    def test_counts(self):
+        from dazfire import web
+        d = tempfile.mkdtemp()
+        with open(f"{d}/c.conf", "w") as f:
+            f.write(f"[paths]\ndb = {d}/x.db\n")
+        cfg = Config(f"{d}/c.conf")
+        conn = db.connect_rw(cfg.db)
+        for i, (ip, seg) in enumerate((("10.10.10.100", "lan"), ("10.10.10.101", "iot"), ("10.10.30.100", "iot"),
+                                       ("10.10.30.101", "iot"), ("10.10.50.100", "iso"))):
+            conn.execute("INSERT INTO devices(mac, ip, segment, first_seen, last_seen) VALUES(?,?,?,1,1)",
+                         (f"02:00:00:00:01:{i:02x}", ip, seg))
+        conn.commit()
+        conn.close()
+        s = web.Api(cfg).summary({})
+        self.assertEqual(s["separation"], {"untrusted_network": 2, "untrusted_group": 1, "isolated": 1, "trusted": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

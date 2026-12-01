@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# What is your access point actually sending to Dazfire?
+#   sudo dazfire-check-ap          listen on the AP port for 60 seconds
+#   sudo dazfire-check-ap 20       ...for 20 seconds
+# Counts frames per VLAN tag and tells you which networks are live:
+#   untagged / VLAN 10 -> Trusted     VLAN 30 -> Untrusted     VLAN 40 -> Guest
+# Tip: while it listens, use a phone on each Wi-Fi network (open a web page).
+set -uo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-check-ap"; exit 1; }
+SECS="${1:-60}"
+[[ "$SECS" =~ ^[0-9]{1,4}$ ]] || { echo "Usage: sudo dazfire-check-ap [seconds]"; exit 2; }
+GUEST=$(sed -nE 's/^define GUEST *= *"([a-zA-Z0-9._-]{1,15})".*/\1/p' /etc/nftables.conf)
+AP="${GUEST%.*}"; VG="${GUEST##*.}"
+VT=$(sed -nE 's/^#   Trusted \(LAN\).*VLAN ([0-9]+).*/\1/p' /etc/nftables.conf | head -1); VT=${VT:-10}
+VU=$(sed -nE 's/^#   Untrusted \(IOT\).*VLAN ([0-9]+).*/\1/p' /etc/nftables.conf | head -1); VU=${VU:-30}
+[[ -n "$AP" && "$AP" != "$GUEST" ]] || { echo "Can't find the AP port in /etc/nftables.conf (define GUEST)"; exit 1; }
+command -v tcpdump >/dev/null || { echo "tcpdump is missing: sudo apt install tcpdump"; exit 1; }
+
+echo "Listening on $AP (the access-point port) for $SECS seconds..."
+OUT=$(timeout "$SECS" tcpdump -nn -e -l -i "$AP" 2>/dev/null)
+count() { grep -c "$1" <<<"$OUT" || true; }
+# tcpdump -e prints tagged frames as "... 802.1Q (0x8100), length N: vlan 30, p 0, ethertype ..."
+UNT=$(grep -v '802.1Q' <<<"$OUT" | grep -c . || true)
+N10=$(count "vlan $VT, p "); N30=$(count "vlan $VU, p "); N40=$(count "vlan $VG, p ")
+OTHER=$(grep -oE 'vlan [0-9]+, p ' <<<"$OUT" | grep -vE "^vlan ($VT|$VU|$VG), p " | sort | uniq -c | sed 's/, p $//; s/^ */    /')
+TOTAL=$(grep -c . <<<"$OUT" || true)
+
+printf '\n  %-26s %8s frames\n' "Untagged      -> Trusted" "$UNT"
+printf '  %-26s %8s frames\n' "VLAN $VT       -> Trusted" "$N10"
+printf '  %-26s %8s frames\n' "VLAN $VU       -> Untrusted" "$N30"
+printf '  %-26s %8s frames\n' "VLAN $VG       -> Guest" "$N40"
+[[ -n "$OTHER" ]] && { echo "  Other VLANs (ignored by Dazfire; check the AP's settings):"; echo "$OTHER"; }
+echo
+if (( TOTAL == 0 )); then
+  echo "Nothing heard. Is the access point plugged into $AP and powered on?"
+elif (( N30 == 0 && N40 == 0 )); then
+  echo "Plain access point: everything arrives as Trusted. That works: sort devices with"
+  echo "\"Move to Untrusted...\" in the dashboard. For separate Untrusted and Guest Wi-Fi, set the"
+  echo "AP to tag those networks with VLAN $VU and $VG (see the AP guides in the kit)."
+else
+  echo "VLAN access point: Untrusted $([[ $N30 -gt 0 ]] && echo LIVE || echo 'not seen yet'), Guest $([[ $N40 -gt 0 ]] && echo LIVE || echo 'not seen yet')."
+  echo "Devices on those Wi-Fi networks are separated by the firewall, not just grouped."
+  (( N30 == 0 || N40 == 0 )) && echo "A network with no frames may simply be idle: connect a phone to it and run this again."
+fi

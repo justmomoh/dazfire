@@ -279,7 +279,20 @@ class TestUntrustedGroup(unittest.TestCase):
         self.assertEqual(cfg.mode, "simple")
         with closing_ro(cfg.db) as c:
             _, _, _, w = R.validate(c, {"type": "untrust_device", "mac": LAN_MAC}, cfg)
-        self.assertTrue(any("Simple mode" in x for x in w))
+        self.assertTrue(any("stays on the Trusted network" in x for x in w))
+
+    def test_isolated_device_refused(self):
+        c = db.connect_rw(self.cfg.db)
+        c.execute("INSERT INTO devices(mac, ip, hostname, hostname_flags, segment, first_seen, last_seen) "
+                  "VALUES('02:00:00:00:00:50','10.10.50.100','worklaptop','','iso',1,1)")
+        c.commit()
+        c.close()
+        self.assertEqual(self.cfg.segment("10.10.50.100"), "iso")
+        with self.assertRaises(Refused) as cm:
+            self.enf.propose({"type": "untrust_device", "mac": "02:00:00:00:00:50"}, "manual")
+        self.assertIn("already Isolated", str(cm.exception))
+        r = self.enf.propose({"type": "block_device_internet", "mac": "02:00:00:00:00:50"}, "manual")
+        self.assertIn("ISOLATED zone", r["description"])
 
     def test_bad_mode_rejected(self):
         with open(f"{self.tmp}/bad.conf", "w") as f:

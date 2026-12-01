@@ -25,6 +25,7 @@ Version 0.6 additions (device groups):
    Untrusted-group devices can't reach SSH or the dashboard, and their
    encrypted DNS is always rejected, wherever they are plugged in.
 8. Works without an Untrusted interface (simple mode: one flat network).
+9. (0.7) The Isolated port, when defined, is always DoH-blocked too.
 
 Usage: patch_nft.py IN OUT [--lan-policy log|block]
 """
@@ -128,10 +129,10 @@ DOH_RULES = """\
 """
 
 
-def doh_sets(lan_policy, guest=False, iot=True):
+def doh_sets(lan_policy, guest=False, iot=True, iso=False):
     # Untrusted (and Guest, on the hardware edition) are always blocked.
     # Simple mode has neither: only the LAN, plus the Untrusted group by MAC.
-    always = (["$IOT"] if iot else []) + (["$GUEST"] if guest else [])
+    always = (["$IOT"] if iot else []) + (["$GUEST"] if guest else []) + (["$ISO"] if iso else [])
     block_l = always + ["$LAN"] if lan_policy == "block" else always
     block = f"\n        elements = {{ {', '.join(block_l)} }}" if block_l else ""
     watch = "" if lan_policy == "block" else "\n        elements = { $LAN }"
@@ -167,7 +168,8 @@ def patch(text, lan_policy="log"):
         raise SystemExit("could not find 'set dz_noinet' after the Phase 4 patch")
     guest = re.search(r'^define GUEST\s*=', text, re.M) is not None
     iot = re.search(r'^define IOT\s*=', text, re.M) is not None
-    text = text[:m.end()] + doh_sets(lan_policy, guest, iot) + text[m.end():]
+    iso = re.search(r'^define ISO\s*=', text, re.M) is not None
+    text = text[:m.end()] + doh_sets(lan_policy, guest, iot, iso) + text[m.end():]
     fwd = FWD_HOOK.search(text)
     est = re.compile(r"^\s*ct state established,related accept\s*$", re.M).search(text, fwd.end())
     if not est:

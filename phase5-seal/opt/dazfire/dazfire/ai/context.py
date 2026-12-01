@@ -42,11 +42,14 @@ def _device_by_ip(c, ip):
 
 
 SEGMENTS = {
-    "advanced": "lan = the Trusted zone (10.10.10.0/24: computers and phones); iot = the Untrusted zone "
-                "(10.10.30.0/24: cameras, sensors, TVs, consoles), which the firewall blocks from starting "
-                "connections to the Trusted zone. A separate Guest zone (10.10.40.0/24) is internet-only "
-                "and is not inventoried. A Trusted-zone device can also be moved to the Untrusted group by "
-                "an approved rule; it then shows as iot.",
+    "advanced": "lan = the Trusted zone (10.10.10.0/24: computers and phones; any Wi-Fi router in plain "
+                "access-point mode also lands here). iot = Untrusted, in one of two ways: (a) the Untrusted "
+                "network 10.10.30.0/24 (a VLAN access point's 'Things' Wi-Fi), which the firewall blocks from "
+                "starting connections to the Trusted zone; or (b) a device with a 10.10.10.x address moved to "
+                "the Untrusted GROUP by an approved rule: it can't reach Dazfire's dashboard, SSH or encrypted "
+                "DNS, but it is still on the Trusted network and can reach devices on the same Wi-Fi directly. "
+                "iso = the Isolated port (10.10.50.0/24): internet only, nothing internal in either direction. "
+                "A Guest zone (10.10.40.0/24) is internet-only and is not inventoried.",
     "simple": "All devices share one network (10.10.10.0/24, simple mode). lan = the Trusted group; iot = the "
               "Untrusted group, set by an approved rule. Untrusted devices can't reach Dazfire's dashboard or "
               "SSH and can't use encrypted DNS, but devices on the same Wi-Fi can still talk to each other "

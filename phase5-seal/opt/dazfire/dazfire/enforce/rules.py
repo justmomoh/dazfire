@@ -111,10 +111,11 @@ def validate(conn, intent, cfg, active_cidrs=()):
         params = {"device": dev}
         if t == "untrust_device":
             if dev["segment"] != "lan":
-                raise Invalid("that device is already Untrusted")
-            if getattr(cfg, "mode", "advanced") == "simple":
-                warnings.append("Simple mode: Untrusted devices still share your Wi-Fi, so they can reach other "
-                                "devices directly. Dazfire controls what passes through it.")
+                raise Invalid("that device is already " + {"iot": "Untrusted", "iso": "Isolated"}.get(
+                    dev["segment"], "outside the Trusted network"))
+            warnings.append("The device stays on the Trusted network, so it can still reach devices on the same "
+                            "Wi-Fi directly. For full separation, join it to the Untrusted Wi-Fi (VLAN 30) "
+                            "or plug it into the Isolated port.")
         elif dev["segment"] == "lan":
             warnings.append("This targets a device in the TRUSTED zone. Make sure it isn't the computer you're using now.")
     elif t == "block_domain":
@@ -154,7 +155,7 @@ def _days_text(days):
     return "on " + ", ".join(d.capitalize() for d in days)
 
 
-ZONE_NAMES = {"lan": "TRUSTED", "iot": "UNTRUSTED"}
+ZONE_NAMES = {"lan": "TRUSTED", "iot": "UNTRUSTED", "iso": "ISOLATED"}
 
 
 def describe(rtype, params, minutes, sched):

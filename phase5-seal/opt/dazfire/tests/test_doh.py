@@ -235,15 +235,11 @@ class TestPatcher(unittest.TestCase):
         first = lambda paths: next((x for x in paths if os.path.exists(x)), None)
         pf = first([os.path.join(KIT, "patch_nft.py"), os.path.join(HERE, "..", "patch_nft.py")])
         is_dazfire = lambda path: "set dz_quarantine" in open(path).read()
+        cls.hw = cls.render_hw()
         base = next((x for x in [os.path.join(KIT, "..", "phase1-protect", "etc", "nftables.conf"),
                                  os.path.join(KIT, "..", "dazfire-phase1", "etc", "nftables.conf"),
-                                 os.path.join(KIT, "..", "phase1-hw", "templates", "nftables.conf"),
-                                 "/etc/nftables.conf"]
-                     if os.path.exists(x) and is_dazfire(x)), None)
-        cls.hw = next((x for x in [os.path.join(KIT, "..", "phase1-hw", "templates", "nftables.conf"),
-                                   os.path.join(KIT, "..", "dazfire-hw", "phase1-hw", "templates", "nftables.conf"),
-                                   os.path.join(KIT, "..", "hardware", "phase1-hw", "templates", "nftables.conf")]
-                       if os.path.exists(x)), None)
+                                 cls.hw, "/etc/nftables.conf"]
+                     if x and os.path.exists(x) and is_dazfire(x)), None)
         if not pf or not base:
             raise unittest.SkipTest("patch_nft.py or a ruleset to patch not found")
         spec = importlib.util.spec_from_file_location("patch_nft", pf)
@@ -251,24 +247,47 @@ class TestPatcher(unittest.TestCase):
         spec.loader.exec_module(cls.p)
         cls.base = open(base).read()
 
+    @staticmethod
+    def render_hw():
+        """The 0.7 hardware ruleset, rendered by phase1/render.py for a P340-like box."""
+        r = next((x for x in [os.path.join(KIT, "..", "phase1", "render.py"),
+                              os.path.join(KIT, "..", "hardware", "phase1", "render.py")] if os.path.exists(x)), None)
+        if not r:
+            return None
+        import subprocess
+        import tempfile
+        d = tempfile.mkdtemp()
+        sysfs = os.path.join(d, "sys")
+        ports = {"WAN": "eno2", "AP_PORT": "enp2s0f2", "TRUSTED_PORT": "enp2s0f0",
+                 "ISOLATED_PORT": "enp2s0f1", "MGMT": "enp2s0f3"}
+        for n in ports.values():
+            os.makedirs(os.path.join(sysfs, n, "device"))
+            with open(os.path.join(sysfs, n, "type"), "w") as f:
+                f.write("1\n")
+        args = [x for k, v in ports.items() for x in (f"--{k}", v)]
+        res = subprocess.run(["python3", "-B", r, "render", d, *args, "--WIFI", "none"],
+                             env={**os.environ, "DZ_SYSFS": sysfs}, capture_output=True)
+        return os.path.join(d, "nftables.conf") if res.returncode == 0 else None
+
     def test_idempotent_and_policy_switch(self):
         a = self.p.patch(self.base, "log")
         b = self.p.patch(a, "block")
         self.assertEqual(self.p.patch(b, "log"), a)
         self.assertEqual(a.count('include "/etc/dazfire/doh/doh-v4.nft"'), 1)
         self.assertEqual(a.count("set dz_doh_v4 {"), 1)
-        always = "$IOT, $GUEST" if "define GUEST" in self.base else "$IOT"
+        always = ", ".join(z for z, d in (("$IOT", "define IOT"), ("$GUEST", "define GUEST"), ("$ISO", "define ISO"))
+                           if d in self.base)
         self.assertIn("elements = { %s, $LAN }" % always, b)
         self.assertIn("elements = { $LAN }", a)
 
-    def test_guest_zone_always_blocked_when_defined(self):
+    def test_guest_and_isolated_always_blocked_when_defined(self):
         if not self.hw:
             self.skipTest("hardware-edition ruleset not found")
         hw = open(self.hw).read()
         log = self.p.patch(hw, "log")
         block = self.p.patch(log, "block")
-        self.assertIn("elements = { $IOT, $GUEST }", log)
-        self.assertIn("elements = { $IOT, $GUEST, $LAN }", block)
+        self.assertIn("elements = { $IOT, $GUEST, $ISO }", log)
+        self.assertIn("elements = { $IOT, $GUEST, $ISO, $LAN }", block)
         self.assertNotIn("$GUEST", self.p.patch(self.base, "log").split("set dz_doh_watch_if")[0]
                          if "define GUEST" not in self.base else "")
 

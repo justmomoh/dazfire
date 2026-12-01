@@ -146,8 +146,19 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
 - **The dashboard and AI show grouped devices as Untrusted.** The enforcer publishes the group's MAC list to `/var/lib/dazfire/untrusted-macs.json`, and the collector re-labels those devices. The AI is told which mode the network runs in, so it doesn't claim isolation that simple mode can't provide.
 - **Self-lockout guard.** The dashboard refuses to approve "Move to Untrusted" or "Quarantine" from the very device the rule targets. Approve it from another Trusted device.
 - **Simple-mode support.** With no Untrusted interface in `/etc/nftables.conf`, the patcher, `dazfire-doh-policy` and Phase 2 all work with a single LAN, and the installer records `mode = simple`.
+- **Tests:** 68 unit tests at the time (up from 61).
+
+## 7. Version 0.7: one layout for any access point
+
+- **The Isolated zone (`iso`, 10.10.50.0/24) is known everywhere:**
+  - in the config (`iso_net`);
+  - in the dashboard, with an orange **Isolated** badge;
+  - in the AI's description of the network;
+  - in rules (an Isolated device can't be "moved to Untrusted": it is already more restricted than that).
+- **The Isolated port is always DoH-blocked**, like Untrusted and Guest. This applies to both the patcher and `dazfire-doh-policy`.
+- **"Network separation" dashboard tile:** shows how many devices are on the Untrusted Wi-Fi network, in the Untrusted group, and isolated. If no VLAN access point is seen, it says so.
+- **"Move to Untrusted" now always warns** that the device stays on the Trusted network, and points to the Things Wi-Fi or the Isolated port for full separation.
 - **Tests:**
-  - 68 unit tests (up from 61).
+  - 70 unit tests.
   - `tests/realpacket/e2e_doh.py`: 21/21.
-  - `../tests/e2e_hw.py`: 48/48.
-  - `../tests/e2e_simple.py`: 36/36.
+  - `../tests/e2e_hw.py`: 90/90, across three kinds of access point.
