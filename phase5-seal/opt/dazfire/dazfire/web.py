@@ -48,6 +48,19 @@ SECURITY_HEADERS = {
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 
+RANGES_H = (1, 24, 168, 720)   # dashboard time range: 1 h, 24 h, 7 days, 30 days
+
+
+def _since(qs, default=24):
+    """Start of the dashboard's time range. Only filters what is shown: nothing is
+    deleted (the collector's [retention] settings decide how long records are kept)."""
+    try:
+        h = int(qs.get("hours", [default])[0])
+    except ValueError:
+        h = default
+    return time.time() - (h if h in RANGES_H else default) * 3600
+
+
 def _limit(qs, default=100, maximum=500):
     try:
         return max(1, min(int(qs.get("limit", [default])[0]), maximum))
@@ -171,16 +184,23 @@ class Api:
         return sorted(out, key=lambda g: -g["count_24h"])[:30]
 
     def devices(self, qs):
+        """Devices seen in the time range (?hours=), or every device ever seen (?all=1).
+        Device records are never deleted, so a device that comes back keeps its history."""
+        q = ("SELECT mac, ip, hostname, hostname_flags, segment, first_seen, last_seen, "
+             "lease_expire, bytes_out, bytes_in, flows FROM devices")
         with self.conn() as c:
-            return _rows(c.execute(
-                "SELECT mac, ip, hostname, hostname_flags, segment, first_seen, last_seen, "
-                "lease_expire, bytes_out, bytes_in, flows FROM devices ORDER BY segment, ip"))
+            total = c.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+            if qs.get("all", ["0"])[0] == "1":
+                rows = _rows(c.execute(q + " ORDER BY segment, ip"))
+            else:
+                rows = _rows(c.execute(q + " WHERE last_seen >= ? ORDER BY segment, ip", (_since(qs),)))
+        return {"devices": rows, "total": total}
 
     def device(self, qs):
         mac = (qs.get("mac", [""])[0]).lower()
         if not MAC_RE.match(mac):
             raise ValueError("bad mac")
-        day = time.time() - 86400
+        day = _since(qs)
         with self.conn() as c:
             dev = c.execute("SELECT * FROM devices WHERE mac=?", (mac,)).fetchone()
             if not dev:
@@ -197,31 +217,32 @@ class Api:
                     "GROUP BY query, rcode ORDER BY n DESC LIMIT 20", (ip, day))),
                 "alerts": _rows(c.execute(
                     "SELECT ts, signature, severity, dst_ip, dst_port FROM alerts "
-                    "WHERE src_ip=? OR dst_ip=? ORDER BY ts DESC LIMIT 20", (ip, ip))),
+                    "WHERE (src_ip=? OR dst_ip=?) AND ts>? ORDER BY ts DESC LIMIT 20", (ip, ip, day))),
                 "fw_drops": _rows(c.execute(
                     "SELECT ts, prefix, dst_ip, proto, dst_port FROM fw_events "
-                    "WHERE mac=? OR src_ip=? ORDER BY ts DESC LIMIT 20", (mac, ip))),
+                    "WHERE (mac=? OR src_ip=?) AND ts>? ORDER BY ts DESC LIMIT 20", (mac, ip, day))),
             }
 
     def alerts(self, qs):
         with self.conn() as c:
             return _rows(c.execute(
                 "SELECT id, ts, src_ip, src_port, dst_ip, dst_port, proto, signature_id, signature, "
-                "category, severity, iface FROM alerts ORDER BY ts DESC LIMIT ?", (_limit(qs),)))
+                "category, severity, iface FROM alerts WHERE ts > ? ORDER BY ts DESC LIMIT ?",
+                (_since(qs), _limit(qs))))
 
     def fw(self, qs):
         with self.conn() as c:
             return _rows(c.execute(
                 "SELECT f.ts, f.prefix, f.in_if, f.out_if, f.mac, f.src_ip, f.dst_ip, f.proto, "
                 "f.dst_port, d.hostname FROM fw_events f LEFT JOIN devices d ON d.mac=f.mac "
-                "ORDER BY f.ts DESC LIMIT ?", (_limit(qs),)))
+                "WHERE f.ts > ? ORDER BY f.ts DESC LIMIT ?", (_since(qs), _limit(qs))))
 
     def dns_top(self, qs):
         with self.conn() as c:
             return _rows(c.execute(
                 "SELECT query, COUNT(*) AS n, SUM(rcode='NXDOMAIN') AS nx, "
                 "COUNT(DISTINCT src_ip) AS clients FROM dns WHERE ts > ? "
-                "GROUP BY query ORDER BY n DESC LIMIT ?", (time.time() - 86400, _limit(qs, 25, 200))))
+                "GROUP BY query ORDER BY n DESC LIMIT ?", (_since(qs), _limit(qs, 25, 200))))
 
     def destinations(self, qs):
         with self.conn() as c:
@@ -229,7 +250,7 @@ class Api:
                 "SELECT dst_ip, dst_port, proto, service, COUNT(*) AS flows, "
                 "SUM(orig_bytes+resp_bytes) AS bytes, COUNT(DISTINCT mac) AS devices "
                 "FROM flows WHERE ts > ? GROUP BY dst_ip, dst_port, proto "
-                "ORDER BY bytes DESC LIMIT ?", (time.time() - 86400, _limit(qs, 50, 200))))
+                "ORDER BY bytes DESC LIMIT ?", (_since(qs), _limit(qs, 50, 200))))
         return [r for r in rows if not self.cfg.segment(r["dst_ip"])][:25]
 
 

@@ -9,7 +9,17 @@
 <body>
   <header>
     <div class="brand"><span class="logo"></span>Dazfire <small id="version">home firewall</small></div>
-    <div id="updated" class="muted">loading…</div>
+    <div class="head-right">
+      <label class="muted" title="Filters what the tables show. Nothing is deleted: alerts and firewall blocks are kept 30 days, connections and DNS 7 days, devices forever.">Show
+        <select id="range">
+          <option value="1">last hour</option>
+          <option value="24" selected>last 24 hours</option>
+          <option value="168">last 7 days</option>
+          <option value="720">last 30 days</option>
+        </select>
+      </label>
+      <div id="updated" class="muted">loading…</div>
+    </div>
   </header>
 
   <main>
@@ -48,7 +58,9 @@
     </section>
 
     <section class="card">
-      <h2>Devices</h2>
+      <h2>Devices <span class="range-label"></span></h2>
+      <div class="dev-filter muted"><span id="dev-count"></span>
+        <label><input type="checkbox" id="dev-all"> show every device ever seen</label></div>
       <p class="hint">Hostnames are chosen by the device itself, so treat them as untrusted. Odd ones are flagged. Click a row for details.</p>
       <table id="devices"><thead><tr>
         <th>Segment</th><th>IP</th><th>Hostname</th><th>MAC</th><th>Flows</th><th>Sent</th><th>Received</th><th>First seen</th><th>Last seen</th>
@@ -58,10 +70,10 @@
     <section class="card hidden" id="detail">
       <div class="ai-head"><h2 id="detail-title">Device</h2><div class="btns"><button type="button" class="ghost" id="dev-untrust">Move to Untrusted…</button><button type="button" class="ghost" id="dev-noinet">Block internet…</button><button type="button" class="ghost" id="dev-quarantine">Quarantine…</button><button type="button" id="explain-device">Explain this device</button></div></div>
       <div class="grid2">
-        <div><h3>Top destinations (24h)</h3><table id="d-dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Flows</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
-        <div><h3>DNS lookups (24h)</h3><table id="d-dns"><thead><tr><th>Query</th><th>Result</th><th>Count</th></tr></thead><tbody></tbody></table></div>
-        <div><h3>IDS alerts</h3><table id="d-alerts"><thead><tr><th>Time</th><th>Signature</th><th>Sev</th></tr></thead><tbody></tbody></table></div>
-        <div><h3>Blocked by firewall</h3><table id="d-fw"><thead><tr><th>Time</th><th>Rule</th><th>Destination</th><th>Proto</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>Top destinations <span class="range-label"></span></h3><table id="d-dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Flows</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>DNS lookups <span class="range-label"></span></h3><table id="d-dns"><thead><tr><th>Query</th><th>Result</th><th>Count</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>IDS alerts <span class="range-label"></span></h3><table id="d-alerts"><thead><tr><th>Time</th><th>Signature</th><th>Sev</th></tr></thead><tbody></tbody></table></div>
+        <div><h3>Blocked by firewall <span class="range-label"></span></h3><table id="d-fw"><thead><tr><th>Time</th><th>Rule</th><th>Destination</th><th>Proto</th></tr></thead><tbody></tbody></table></div>
       </div>
     </section>
 
@@ -73,19 +85,19 @@
 
     <div class="grid2">
       <section class="card">
-        <h2>IDS alerts (Suricata)</h2>
+        <h2>IDS alerts (Suricata) <span class="range-label"></span></h2>
         <table id="alerts"><thead><tr><th>Time</th><th>Sev</th><th>Signature</th><th>Source</th><th>Destination</th><th></th></tr></thead><tbody></tbody></table>
       </section>
       <section class="card">
-        <h2>Firewall blocks</h2>
+        <h2>Firewall blocks <span class="range-label"></span></h2>
         <table id="fw"><thead><tr><th>Time</th><th>Rule</th><th>From</th><th>To</th><th>Proto</th></tr></thead><tbody></tbody></table>
       </section>
       <section class="card">
-        <h2>Top DNS lookups (24h)</h2>
+        <h2>Top DNS lookups <span class="range-label"></span></h2>
         <table id="dns"><thead><tr><th>Query</th><th>Count</th><th>NXDOMAIN</th><th>Clients</th></tr></thead><tbody></tbody></table>
       </section>
       <section class="card">
-        <h2>Top internet destinations (24h)</h2>
+        <h2>Top internet destinations <span class="range-label"></span></h2>
         <table id="dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Devices</th><th>Bytes</th></tr></thead><tbody></tbody></table>
       </section>
     </div>

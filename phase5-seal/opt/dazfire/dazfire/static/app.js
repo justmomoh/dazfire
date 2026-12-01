@@ -32,6 +32,15 @@ function clock(ts) {
   return ts ? new Date(ts * 1000).toLocaleString() : "—";
 }
 
+// ---------------- time range (0.8.1) ----------------
+// Filters what is shown, never deletes. Remembered in this browser only.
+const RANGE_NAMES = { 1: "last hour", 24: "last 24 hours", 168: "last 7 days", 720: "last 30 days" };
+function rangeH() {
+  const v = $("#range") ? parseInt($("#range").value, 10) : 24;
+  return RANGE_NAMES[v] ? v : 24;
+}
+function withRange(path) { return path + (path.includes("?") ? "&" : "?") + "hours=" + rangeH(); }
+
 async function api(path) {
   const r = await fetch(path, { cache: "no-store" });
   if (!r.ok) throw new Error(path + " " + r.status);
@@ -116,18 +125,27 @@ async function loadTiles() {
 }
 
 async function loadDevices() {
-  const devs = await api("/api/devices");
+  const all = $("#dev-all").checked;
+  const res = await api(all ? "/api/devices?all=1" : withRange("/api/devices"));
+  const devs = res.devices;
   const trs = fill("#devices", devs.map((d) => [
     segBadge(d.segment), mono(d.ip), hostCell(d.hostname, d.hostname_flags), mono(d.mac),
     d.flows, fmtBytes(d.bytes_out), fmtBytes(d.bytes_in), ago(d.first_seen), ago(d.last_seen),
-  ]), "No devices yet: they appear after their first DHCP lease or connection.");
-  trs.forEach((tr, i) => tr.addEventListener("click", () => showDevice(devs[i].mac)));
+  ]), all || !res.total ? "No devices yet: they appear after their first DHCP lease or connection."
+                        : "No devices seen in the " + RANGE_NAMES[rangeH()] + ".");
+  const hourAgo = Date.now() / 1000 - 3600;
+  trs.forEach((tr, i) => {
+    tr.addEventListener("click", () => showDevice(devs[i].mac));
+    if (devs[i].last_seen < hourAgo) { tr.classList.add("stale"); tr.title = "Not seen in the last hour"; }
+  });
+  $("#dev-count").textContent = all ? devs.length + " devices ever seen"
+    : devs.length + " of " + res.total + " seen in the " + RANGE_NAMES[rangeH()];
 }
 
 let currentDevice = null;
 
 async function showDevice(mac) {
-  const d = await api("/api/device?mac=" + encodeURIComponent(mac));
+  const d = await api(withRange("/api/device?mac=" + encodeURIComponent(mac)));
   currentDevice = d.device;
   $("#dev-untrust").classList.toggle("hidden", d.device.segment !== "lan");
   $("#detail").classList.remove("hidden");
@@ -142,7 +160,8 @@ async function showDevice(mac) {
 
 async function loadTables() {
   const [alerts, fw, dns, dest] = await Promise.all([
-    api("/api/alerts?limit=50"), api("/api/fw?limit=50"), api("/api/dns/top"), api("/api/destinations"),
+    api(withRange("/api/alerts?limit=50")), api(withRange("/api/fw?limit=50")),
+    api(withRange("/api/dns/top")), api(withRange("/api/destinations")),
   ]);
   fill("#alerts", alerts.map((a) => {
     const b = el("button", "Explain", "small");
@@ -155,6 +174,28 @@ async function loadTables() {
   fill("#dns", dns.map((q) => [mono(q.query), q.n, q.nx || 0, q.clients]));
   fill("#dest", dest.map((r) => [mono(r.dst_ip), r.dst_port, r.service || r.proto, r.devices, fmtBytes(r.bytes)]));
 }
+
+function setRangeLabels() {
+  for (const s of document.querySelectorAll(".range-label")) s.textContent = "(" + RANGE_NAMES[rangeH()] + ")";
+}
+(function initRange() {
+  try {
+    const saved = localStorage.getItem("dz-range");
+    if (saved && RANGE_NAMES[saved]) $("#range").value = saved;
+    if (localStorage.getItem("dz-dev-all") === "1") $("#dev-all").checked = true;
+  } catch (e) { /* storage unavailable: defaults */ }
+  setRangeLabels();
+  $("#range").addEventListener("change", () => {
+    try { localStorage.setItem("dz-range", String(rangeH())); } catch (e) { /* ignore */ }
+    setRangeLabels();
+    refresh();
+    if (currentDevice) showDevice(currentDevice.mac);
+  });
+  $("#dev-all").addEventListener("change", () => {
+    try { localStorage.setItem("dz-dev-all", $("#dev-all").checked ? "1" : "0"); } catch (e) { /* ignore */ }
+    loadDevices();
+  });
+})();
 
 async function refresh() {
   try {

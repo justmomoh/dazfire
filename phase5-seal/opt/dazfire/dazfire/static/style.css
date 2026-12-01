@@ -90,3 +90,9 @@ button.small { padding: 3px 9px; font-size: 12px; }
 .rule-msg { font-size: 12px; margin-left: 4px; }
 .rule-msg.err { color: var(--bad); }
 .history summary { cursor: pointer; color: var(--muted); margin-top: 14px; }
+
+.head-right { display: flex; gap: 1.2rem; align-items: center; }
+.head-right select { background: var(--card, #161b22); color: inherit; border: 1px solid #30363d; border-radius: 6px; padding: .2rem .4rem; }
+.range-label { font-weight: 400; font-size: .8em; color: var(--muted); }
+.dev-filter { display: flex; gap: 1.2rem; align-items: center; margin: .2rem 0 .6rem; }
+tr.stale td { opacity: .55; }

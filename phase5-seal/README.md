@@ -185,3 +185,13 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
 - **Tests:**
   - 78 unit tests.
   - `tests/realpacket/e2e_tune.py`: runs the real Suricata engine over real packets with Dazfire's threshold file (4/4). Suppress silences one device but not another, Limit leaves one alert per device, and untuned rules are untouched.
+
+### 0.8.1: time range
+
+- **"Show" selector in the dashboard header:** last hour, 24 hours, 7 days or 30 days. Your choice is remembered in this browser. It filters:
+  - the device list;
+  - the IDS alerts, firewall blocks, top DNS lookups and top destinations tables;
+  - the device detail panel.
+- **It only filters what is shown; nothing is deleted.** Records are kept according to `[retention]`: alerts and firewall blocks for 30 days, connections and DNS lookups for 7 days. Device records are kept forever, so a device that returns keeps its history.
+- **Device list:** shows the devices seen in the chosen range, with "X of Y seen" and a **show every device ever seen** checkbox. Devices not seen in the last hour are dimmed.
+- **Unchanged:** the summary tiles keep their own windows (15 min, 24 h), which are written in their labels.

@@ -248,6 +248,37 @@ class TestSeparationSummary(unittest.TestCase):
         self.assertEqual(s["separation"], {"untrusted_network": 2, "untrusted_group": 1, "isolated": 1, "trusted": 1})
 
 
+class TestTimeRange(unittest.TestCase):
+    """0.8.1: the dashboard's time range filters what is shown; nothing is deleted."""
+
+    def test_devices_and_tables(self):
+        from dazfire import web
+        d = tempfile.mkdtemp()
+        with open(f"{d}/c.conf", "w") as f:
+            f.write(f"[paths]\ndb = {d}/x.db\n")
+        cfg = Config(f"{d}/c.conf")
+        now = time.time()
+        conn = db.connect_rw(cfg.db)
+        for mac, ip, ago in (("02:00:00:00:02:01", "10.10.10.100", 60), ("02:00:00:00:02:02", "10.10.50.100", 2 * 3600),
+                             ("02:00:00:00:02:03", "10.10.10.101", 3 * 86400)):
+            conn.execute("INSERT INTO devices(mac, ip, segment, first_seen, last_seen) VALUES(?,?,?,?,?)",
+                         (mac, ip, cfg.segment(ip), now - 5 * 86400, now - ago))
+            conn.execute("INSERT INTO alerts(ts, src_ip, signature_id, signature) VALUES(?,?,1,'x')", (now - ago, ip))
+        conn.commit()
+        conn.close()
+        api = web.Api(cfg)
+        ips = lambda r: sorted(x["ip"] for x in r["devices"])
+        self.assertEqual(ips(api.devices({"hours": ["1"]})), ["10.10.10.100"])
+        self.assertEqual(ips(api.devices({"hours": ["24"]})), ["10.10.10.100", "10.10.50.100"])
+        self.assertEqual(ips(api.devices({"hours": ["168"]})), ["10.10.10.100", "10.10.10.101", "10.10.50.100"])
+        self.assertEqual(api.devices({"hours": ["1"]})["total"], 3)
+        self.assertEqual(len(api.devices({"all": ["1"]})["devices"]), 3)
+        self.assertEqual(ips(api.devices({"hours": ["999"]})), ["10.10.10.100", "10.10.50.100"])  # unknown -> 24 h
+        self.assertEqual(ips(api.devices({"hours": ["abc"]})), ["10.10.10.100", "10.10.50.100"])
+        self.assertEqual(len(api.alerts({"hours": ["1"]})), 1)
+        self.assertEqual(len(api.alerts({"hours": ["720"]})), 3)
+
+
 class TestPackage(unittest.TestCase):
     def test_version_present(self):
         """The installer prints dazfire.__version__ (0.6 shipped an empty __init__.py by mistake)."""
