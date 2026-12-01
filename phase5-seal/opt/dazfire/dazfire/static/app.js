@@ -89,6 +89,7 @@ function sepText(p) {
 
 async function loadTiles() {
   const s = await api("/api/summary");
+  if (s.version) $("#version").textContent = "v" + s.version + " · home firewall";
   const tiles = [
     ["Devices", s.devices], ["Active (15 min)", s.devices_active], ["New (24h)", s.devices_new_24h],
     ["Flagged hostnames", s.devices_flagged, s.devices_flagged ? "warn" : ""],

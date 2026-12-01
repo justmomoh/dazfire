@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import __version__
 from . import db
 from .config import Config
 
@@ -88,6 +89,7 @@ class Api:
             one = lambda sql, *a: c.execute(sql, a).fetchone()[0]
             return {
                 "generated": time.time(),
+                "version": __version__,
                 "devices": one("SELECT COUNT(*) FROM devices"),
                 "devices_active": one("SELECT COUNT(*) FROM devices WHERE last_seen > ?", time.time() - 900),
                 "devices_new_24h": one("SELECT COUNT(*) FROM devices WHERE first_seen > ?", day),

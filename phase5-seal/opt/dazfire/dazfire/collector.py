@@ -176,7 +176,15 @@ class Collector:
             raw_host = (row.get("hostname") or "").replace("&#x2c", ",")
             host = clean(raw_host, 64).rstrip(".") or None
             flags = ",".join(hostname_flags(raw_host)) if raw_host else None
-            seen = now if (expire and expire > now) else (expire or now)
+            # A valid lease is not proof the device is online: a laptop unplugged a
+            # minute ago keeps its 2-hour lease. Use the time the lease was last
+            # granted or renewed (expire - lifetime); real traffic (Zeek) moves
+            # last_seen forward for devices that are actually active. Found on the real box.
+            life = _float(row.get("valid_lifetime"))
+            if expire and life:
+                seen = min(expire - life, now)
+            else:
+                seen = min(expire, now) if expire else now
             self._upsert_device(mac, addr, seen, host, flags, expire)
 
     # ---------------- Zeek ----------------

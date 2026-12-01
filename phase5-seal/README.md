@@ -162,3 +162,8 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
   - 70 unit tests.
   - `tests/realpacket/e2e_doh.py`: 21/21.
   - `../tests/e2e_hw.py`: 90/90, across three kinds of access point.
+
+### 0.7.1
+
+- **Fixed: "last seen" now reflects real activity.** A device's last-seen time used to stay at "0s ago" for as long as its DHCP lease was valid, up to 2 hours after it disconnected. It now comes from the last time the lease was granted or renewed, plus real traffic. Found on the real box: an unplugged laptop still looked active on the Isolated port.
+- **The dashboard header shows the running version.**

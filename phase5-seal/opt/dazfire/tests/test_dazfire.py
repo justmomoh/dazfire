@@ -154,6 +154,21 @@ journal = no
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM flows WHERE community_id='1:dup'").fetchone()[0], 1)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM alerts WHERE community_id='1:dup'").fetchone()[0], 1)
 
+    def test_valid_lease_is_not_activity(self):
+        """0.7.1: an unplugged laptop keeps its lease for hours; last_seen must come from
+        when the lease was granted/renewed (and real traffic), not from 'lease still valid'."""
+        now = time.time()
+        with open(f"{self.d}/kea-leases4.csv", "w") as f:
+            f.write("address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context,pool_id\n")
+            f.write(f"10.10.50.100,a4:bb:6d:7b:4f:2e,,7200,{int(now + 1800)},50,0,0,dazzlap,0,,0\n")   # renewed 90 min ago
+        open(f"{self.d}/zeek/conn.log", "w").close()
+        open(f"{self.d}/zeek/dns.log", "w").close()
+        open(f"{self.d}/eve.json", "w").close()
+        Collector(self.cfg).step()
+        seen = sqlite3.connect(self.cfg.db).execute(
+            "SELECT last_seen FROM devices WHERE mac='a4:bb:6d:7b:4f:2e'").fetchone()[0]
+        self.assertAlmostEqual(seen, now - 5400, delta=5)
+
     def test_untrusted_group_labels(self):
         """0.6: the enforcer's group file re-labels a Trusted-network device as Untrusted."""
         gf = f"{self.d}/untrusted.json"
