@@ -62,6 +62,62 @@ IoT devices are always blocked. LAN devices are logged but allowed by default, s
 
 The lists come from the internet and end up in root-loaded firewall and DNS config, so they get the same treatment as attacker-controlled text: strict parsing, values re-rendered rather than copied, validation with `nft -c` and `unbound-checkconf` before going live, rollback on failure, and a refusal to accept a list that suddenly shrinks. The file nftables loads lives in a root-only directory, never one a service account can write.
 
+## Running on real hardware
+
+Since late November 2026, Dazfire has been the only router between my modem and my home network. It protects 14 real devices: phones, laptops, Blink cameras, smart plugs, a Raspberry Pi and a printer. Moving off the VMware lab exposed six bugs that the lab never showed (below). Each one was fixed, and the fix was covered by a test before it shipped.
+
+| Part | What I used | Why |
+| --- | --- | --- |
+| Firewall | Lenovo ThinkStation P340 Tiny, i7-10700T, 32 GB RAM, 1 TB SSD, Debian 13 | Quiet, low power, enough headroom for Suricata, Zeek and a future local LLM |
+| Ports | Onboard Intel NIC (internet) + Intel I350-T4 (4 ports) | Enough ports for separate access-point, Trusted, Isolated and management roles |
+| Wi-Fi | Linksys WRT3200ACM on OpenWrt, access-point mode only | Sends Home, Things and Guest Wi-Fi to Dazfire as VLANs 10, 30 and 40 |
+| Software | The same five phases as the lab, plus versions 0.6 to 0.10 | One installer for a fresh box; upgrades in place keep rules, PIN and history |
+
+The installer renders every config from one ports file, checks it (`nft -c`, `ifquery`, Kea in a throwaway network namespace), and backs up what it replaces before switching anything over.
+
+### One layout for any access point
+
+The lab had separate Trusted and Untrusted cables. At home, one access-point port carries everything, and Dazfire separates as much as the access point sends.
+
+| Dazfire port | Carries | Zone | Can reach |
+| --- | --- | --- | --- |
+| `enp2s0f2` (access point) | untagged or VLAN 10 (Home Wi-Fi, or any router in AP mode) | Trusted 10.10.10.0/24 | internet, Untrusted, Dazfire |
+| `enp2s0f2` (access point) | VLAN 30 (Things Wi-Fi) | Untrusted 10.10.30.0/24 | internet only; never starts a connection to Trusted |
+| `enp2s0f2` (access point) | VLAN 40 (Guest Wi-Fi) | Guest 10.10.40.0/24 | internet only; not listed or watched |
+| `enp2s0f0` | a wired Trusted device | Trusted | as above |
+| `enp2s0f1` | a laptop, or a switch | Isolated 10.10.50.0/24 | internet only; nothing internal, in either direction |
+| `enp2s0f3` | a rescue laptop | Management 10.10.99.1 | SSH to Dazfire only |
+
+A plain router in AP mode sends only untagged traffic, so everything lands on Trusted and the owner sorts devices into an Untrusted *group* by MAC. A VLAN access point adds real separation with no change on Dazfire: swapping access points means moving one cable. The `dazfire-check-ap` command shows which VLANs an access point actually sends.
+
+### What real traffic found
+
+| Fixed in | What happened | Root cause | Fix |
+| --- | --- | --- | --- |
+| 0.8 | 85% of 4,421 IDS alerts in a day were "truncated packet" events | Offloading (GRO) was off on the bridges but still on the physical ports underneath, so Suricata got merged packets it couldn't inspect | Offloads turned off on every physical port under each bridge and VLAN |
+| 0.7.1 | An unplugged laptop still showed "last seen 0s ago" an hour later | The collector treated a still-valid DHCP lease (2 hours) as activity | Leases count only when granted or renewed; real traffic moves "last seen" forward |
+| 0.7 hotfix | The encrypted-DNS status showed "blocked:" with nothing after it | nftables wraps a set of three or more entries over several lines; the status tool read one line | Reads the set as JSON instead |
+| 0.7 hotfix | The Phase 5 installer failed on its last line | My 0.6 version bump opened the version file for writing before reading it, leaving it empty | Restored, plus a test that fails if the version is ever missing |
+| Hardware Phase 1 | A laptop on the Trusted port got no address | Kea skipped the Trusted bridge because it was down when Kea started, and never looked again | `dazfire-dhcp-watch` restarts Kea when a zone's network comes up |
+| Hardware Phase 1 | The firewall showed "inactive" after install | The installer enabled nftables but never started it | The installer restarts nftables and checks that the rules are loaded |
+
+Testing before release caught one more: giving Suricata a third capture interface on the command line crashes Suricata 7, so the capture list moved to an include file, checked by running Suricata on all three zones.
+
+### Versions 0.6 to 0.10: built on the real box
+
+Every feature added at home follows the same rule as Phases 1 to 5: anything that changes the network is a restrict-only rule that waits for the owner's PIN, and the AI can only propose it.
+
+| Version | What it adds | The security property it keeps |
+| --- | --- | --- |
+| 0.10 | Dashboard and SSH allowlist by MAC; remote access through Tailscale | The allowlist refuses to lock out the SSH session in use, and the management port is never affected. Tailscale reaches Dazfire's own address only: no port opened on the internet connection |
+| 0.9 | Dashboard login; phone layout and home-screen icon; phone notifications (ntfy) | The login password is separate from the approval PIN. The notifier is read-only, and device-supplied names are cut to safe characters before they leave the network. Approvals never happen from a notification |
+| 0.8.1 | A time range for every table; stale devices dimmed | Filters what is shown; nothing is deleted |
+| 0.8 | Noisy-alert tuning: Limit, Suppress for this device, Keep | Suppress is offered only for informational alerts; malware, command-and-control and exploit alerts can only be limited. Every tune expires in 30 days. The alert's name and severity come from Dazfire's records, not the request |
+| 0.7 | One layout for any access point; Isolated port; `dazfire-check-ap`; separation tile | Every boundary between zones stays a firewall decision; only the access-point port accepts VLAN tags |
+| 0.6 | "Move to Untrusted" device groups; self-lockout guard | The AI is told when a device is only grouped, so it never claims an isolation a flat network can't give |
+
+By 0.10 the suite holds 101 unit tests and a 102-check real-packet test that builds the home network in Linux namespaces with three kinds of access point. The 9-case AI red-team suite runs on the box itself (`dazfire-redteam`) after each upgrade.
+
 ## Threat model
 
 The central risk is that the AI reads attacker-written text, so a compromised device could try to talk the AI into hiding an attack, recommending that the firewall be weakened, or, once the AI can draft rules, blocking the wrong device.
