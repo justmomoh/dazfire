@@ -230,25 +230,28 @@ Two patterns stand out. First, monitoring from a router sees traffic differently
 
 ## Limitations and next steps
 
-Dazfire is a lab system, and its guarantees are bounded by what was tested.
+Dazfire is a one-person home system, and its guarantees are bounded by what was tested.
 
 **Limitations**
 
 - **Nine red-team cases is a small sample.** A passing suite shows the defenses hold against these attacks, not all attacks. Model behavior can also change between versions, so the suite should run on every model or prompt change.
 - **The tripwires are pattern-based.** They now handle negation, but a carefully worded suggestion could still slip past. The real protection is that the model can't act without validation and a PIN.
-- **The PIN protects approval, but the dashboard has no login.** It relies on being reachable only from the trusted LAN; anyone on the LAN can see data and create proposals, though not approve them.
+- **The dashboard is plain HTTP.** Since 0.9 it needs a password and can be limited to listed devices, but that password crosses the home network unencrypted. HTTPS needs a home certificate installed on each phone.
 - **Encrypted-DNS blocking covers known resolvers.** A DoH server on an unlisted IP, or on a shared CDN address, gets past the IP layer; the DNS layer still stops anything that looks its server up by name. VPNs, Tor and iCloud Private Relay (unless enabled) also bypass DNS filtering and are out of scope.
 - **The IDS detects but doesn't block.** Suricata runs in detection mode; blocking is done by approved firewall rules.
-- **The AI runs in the cloud.** The lab desktop's GPU is too small for a useful local model. Dazfire sends summaries, not raw logs, but traffic metadata still leaves the house.
+- **The AI runs in the cloud.** The P340's 4 GB Quadro P1000 is too small for a useful local model. Dazfire sends summaries, not raw logs, but traffic metadata still leaves the house.
 - **IPv6 is off,** and schedules follow the firewall's clock and time zone.
+- **Devices on the same Wi-Fi talk inside the access point.** Two cameras on Things, or a grouped device and a laptop behind a plain access point, never pass through Dazfire. Only crossings between zones are enforced.
+- **The Linksys runs an old Wi-Fi driver.** Its mwlwifi driver has no WPA3, and some smart-home devices drop off it. The layout accepts any VLAN access point as a replacement.
+- **Notifications pass through ntfy's servers.** `detail = minimal` sends no names or addresses; a self-hosted ntfy server removes the third party.
 
 **Next steps**
 
-1. **Dashboard login** with sessions, so the PIN isn't the only authentication.
+1. **HTTPS for the dashboard,** with a home certificate on each phone, so the login password never crosses the network in clear.
 2. **Per-device DNS policy** using Unbound views, so a domain can be blocked for one device instead of the whole network.
-3. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, and runs against several models.
+3. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, injections aimed at notifications and alert tuning, and runs against several models.
 4. **Optional local model:** with a 12 GB GPU, the provider becomes a one-line configuration change.
-5. **Move to hardware:** a fanless four-port mini PC, or the lab desktop's quad-port server NIC.
+5. **A WPA3 access point:** a GL.iNet Flint 2 on OpenWrt, or an ASUS ExpertWiFi in AP mode, checked with `dazfire-check-ap` before the Linksys is retired.
 
 ## Skills demonstrated
 
@@ -269,6 +272,9 @@ Dazfire is a lab system, and its guarantees are bounded by what was tested.
 - Built a real-packet test harness with Linux network namespaces that exposed a firewall rule-order flaw letting 35 of 40 packets past a block; fixed it and verified enforcement end to end (22/22 checks).
 - Diagnosed and fixed router-specific monitoring errors (forwarded-frame MAC misattribution, double-counted inter-segment traffic, resolver retry noise) so only trustworthy data reaches the AI.
 - Closed the encrypted-DNS bypass on a home firewall: blocked DNS-over-HTTPS/TLS/QUIC for IoT devices using daily-updated threat lists treated as untrusted input (strict parsing, CDN and dependency guards, shrink detection, validation with rollback), verified with 21 real-packet checks and on the live lab.
+- Deployed Dazfire as the only router for a 14-device home network (Lenovo P340 Tiny, OpenWrt VLAN Wi-Fi); real traffic exposed six bugs the lab missed, each fixed with a regression test, including a NIC offload issue behind 85% of IDS alerts.
+- Designed one network layout for any access point: untagged traffic is Trusted, VLANs add firewall-enforced Untrusted, Guest and Isolated zones, and MAC-based device groups cover plain routers; verified with a 102-check real-packet test across three access-point types.
+- Built guarded alert tuning, phone notifications and access control: suppression limited to informational alerts with 30-day expiry, sanitized device names in outbound notifications, a dashboard login separate from the approval PIN, and a MAC allowlist with a management-port rescue.
 
 ## Sources
 
