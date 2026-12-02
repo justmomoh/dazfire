@@ -31,13 +31,18 @@ To swap access points, move one cable. Nothing changes on Dazfire. `sudo dazfire
 
 Encrypted DNS (DoH/DoT/DoQ) is always blocked for Untrusted, Guest, Isolated and the Untrusted group, and logged for Trusted.
 
+**Dashboard and notifications (0.9):**
+- The dashboard needs a password: `sudo dazfire-set-dashboard-password`. It's separate from the approval PIN.
+- It works on phones and can be added to the home screen.
+- Phone notifications through the ntfy app: `sudo dazfire-notify-setup`.
+
 ## What's in the kit
 
 | Folder | What it is |
 |---|---|
 | `install.sh` | **The one command.** Fresh box: network + Phases 2-5. Existing Dazfire: upgrades in place |
 | `phase1/` | The network: `ports.conf` (which port does what), `render.py` (builds every config), `dazfire-check-ap` |
-| `../phase2-see/` … `../phase5-seal/` | Visibility, AI, approvals, encrypted-DNS protection and device groups (code v0.7.0). The `dazfire-hw.zip` download bundles them next to these folders as `phase2/`-`phase5/` |
+| `../phase2-see/` … `../phase5-seal/` | Visibility, AI, approvals, encrypted-DNS protection and device groups. The `dazfire-hw.zip` download bundles them next to these folders as `phase2/`-`phase5/` |
 | `ap-guides/` | Plain router in AP mode, ASUS ExpertWiFi, TP-Link Omada |
 | `openwrt/` | Linksys WRT3200ACM flash guide and `dazfire-ap-setup.sh` |
 | `tests/e2e_hw.py` | Real-packet test with three kinds of access point (90 checks) |

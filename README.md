@@ -39,7 +39,7 @@ Each phase is a self-contained kit with an idempotent installer, a runbook (its 
 | [`hardware/`](hardware/) | Hardware | Lenovo P340 Tiny, one installer: an access-point port where untagged/VLAN 10 is Trusted, VLAN 30 Untrusted and VLAN 40 Guest (so any AP works, from a plain router to a VLAN AP), an Isolated port, a management port, Trusted/Untrusted device groups by MAC, `dazfire-check-ap`, AP guides; 90-check real-packet test across three AP types |
 | [`docs/`](docs/) | | Write-up, architecture diagram, red-team reports |
 
-`phase5-seal/` holds the latest version of all Python code (v0.8.1). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
+`phase5-seal/` holds the latest version of all Python code (v0.9.0). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
 
 ## Running the tests
 

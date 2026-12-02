@@ -43,6 +43,7 @@ function withRange(path) { return path + (path.includes("?") ? "&" : "?") + "hou
 
 async function api(path) {
   const r = await fetch(path, { cache: "no-store" });
+  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
   if (!r.ok) throw new Error(path + " " + r.status);
   return r.json();
 }
@@ -119,7 +120,8 @@ async function loadTiles() {
   } catch (e) { tiles.push(["AI", "offline"]); }
   $("#tiles").replaceChildren(...tiles.map(([l, v, cls]) => {
     const t = el("div", null, "tile " + (cls || ""));
-    t.append(el("div", v, "v"), el("div", l, "l"));
+    const long = String(v).length > 14;          // sentences, not numbers: smaller type
+    t.append(el("div", v, "v" + (long ? " long" : "")), el("div", l, "l"));
     return t;
   }));
 }
@@ -215,11 +217,17 @@ async function aiPost(path, payload) {
     headers: { "Content-Type": "application/json", "X-Dazfire-Request": "1" },
     body: JSON.stringify(payload),
   });
+  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
   let data = {};
   try { data = await r.json(); } catch (e) { /* non-JSON */ }
   if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
   return data;
 }
+
+$("#logout").addEventListener("click", async () => {
+  try { await aiPost("/api/logout", {}); } catch (e) { /* logged out anyway */ }
+  location.replace("/login");
+});
 
 function section(title, content) {
   const s = el("div", null, "ai-sec");

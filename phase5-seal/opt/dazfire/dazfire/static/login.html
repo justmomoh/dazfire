@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dazfire · log in</title>
+  <meta name="theme-color" content="#171b21">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Dazfire">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-page">
+  <main class="login-box">
+    <div class="brand"><span class="logo"></span>Dazfire</div>
+    <form id="login-form" autocomplete="on">
+      <label for="password">Dashboard password</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required maxlength="128" autofocus>
+      <button type="submit" id="login-btn">Log in</button>
+      <div id="login-msg" class="ai-warn hidden" role="alert"></div>
+    </form>
+    <p class="hint">Forgot it? On the Dazfire box run <code>sudo dazfire-set-dashboard-password</code>. This password only shows the dashboard; changing firewall rules still needs your approval PIN.</p>
+  </main>
+  <script src="/login.js"></script>
+</body>
+</html>

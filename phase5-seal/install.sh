@@ -19,8 +19,9 @@ LAN_POL=$(sed -n 's/^lan_policy *= *\(log\|block\).*/\1/p' /etc/dazfire/dazfire.
 LAN_POL=${LAN_POL:-log}
 echo "LAN DoH policy: $LAN_POL (IoT, Guest and the Untrusted group are always blocked)"
 
-say "Installing Dazfire 0.5 code"
+say "Installing Dazfire code"
 systemctl stop dazfire-web dazfire-ai dazfire-collector dazfire-enforcer
+systemctl stop dazfire-notify 2>/dev/null || true
 rm -rf /opt/dazfire/dazfire /opt/dazfire/tests
 cp -r opt/dazfire/dazfire opt/dazfire/tests /opt/dazfire/
 install -m 0644 patch_nft.py /opt/dazfire/patch_nft.py
@@ -55,7 +56,10 @@ say "Commands, services and config"
 install -m 0755 usr/local/sbin/dazfire-doh-update /usr/local/sbin/dazfire-doh-update
 install -m 0755 usr/local/sbin/dazfire-doh-policy /usr/local/sbin/dazfire-doh-policy
 install -m 0755 usr/local/sbin/dazfire-set-pin /usr/local/sbin/dazfire-set-pin
-for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service; do
+install -m 0755 usr/local/sbin/dazfire-set-dashboard-password /usr/local/sbin/dazfire-set-dashboard-password
+install -m 0755 usr/local/sbin/dazfire-notify-setup /usr/local/sbin/dazfire-notify-setup
+command -v qrencode >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qrencode >/dev/null 2>&1 || true
+for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
 done
 # 0.8: alert tuning file (the enforcer writes it; Suricata reads it) and
@@ -87,18 +91,35 @@ systemctl enable --now dazfire-doh-update.timer >/dev/null
 say "First list download"
 /usr/local/sbin/dazfire-doh-update || echo "  WARN: update reported errors (built-in resolver list still applies). Re-run: sudo dazfire-doh-update"
 
+say "Dashboard login (0.9)"
+if [[ -s /etc/dazfire/dashboard.pass ]]; then
+  echo "  dashboard password already set (change it: sudo dazfire-set-dashboard-password)"
+else
+  echo "  The dashboard now needs a password to view it. Pick one that is NOT your approval PIN."
+  /usr/local/sbin/dazfire-set-dashboard-password || \
+    echo "  WARN: no password set: the dashboard shows only a login page until you run: sudo dazfire-set-dashboard-password"
+fi
+
 say "Restarting Dazfire services"
 systemctl start dazfire-collector dazfire-enforcer dazfire-ai
 sleep 2
 systemctl start dazfire-web
+systemctl enable dazfire-notify >/dev/null 2>&1
+systemctl restart dazfire-notify
 
 say "Status"
-for s in nftables unbound dazfire-collector dazfire-enforcer dazfire-ai dazfire-web dazfire-doh-update.timer; do
+for s in nftables unbound dazfire-collector dazfire-enforcer dazfire-ai dazfire-web dazfire-notify dazfire-doh-update.timer; do
   printf '  %-26s %s\n' "$s" "$(systemctl is-active "$s")"
 done
 /usr/local/sbin/dazfire-doh-policy | sed 's/^/  /'
 echo -n "  Firefox canary (should be NXDOMAIN): "
 dig +short +comments @127.0.0.1 use-application-dns.net | grep -o 'status: [A-Z]*' || true
 python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); import dazfire; print('  version', dazfire.__version__)"
+if ! grep -qE '^enabled *= *yes' <(sed -n '/^\[notify\]/,/^\[/p' /etc/dazfire/dazfire.conf) && [[ -t 0 ]]; then
+  echo
+  read -rp "Set up phone notifications now (ntfy app)? [y/N] " A
+  if [[ "${A,,}" == y* ]]; then /usr/local/sbin/dazfire-notify-setup || true
+  else echo "  Later: sudo dazfire-notify-setup"; fi
+fi
 echo
-echo "Done. Reload the dashboard (Ctrl+F5): new tiles show DoH protection and blocked bypass attempts."
+echo "Done. Reload the dashboard (Ctrl+F5) and log in with your dashboard password."

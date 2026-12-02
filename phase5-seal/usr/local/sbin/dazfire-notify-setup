@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Phone notifications for Dazfire, through the free ntfy app (ntfy.sh).
+#   sudo dazfire-notify-setup              set up (or show the current setup) and send a test
+#   sudo dazfire-notify-setup --test       send a test notification
+#   sudo dazfire-notify-setup --new-topic  make a new secret topic (old subscriptions stop getting messages)
+#   sudo dazfire-notify-setup --server https://ntfy.example.com   use your own ntfy server
+#   sudo dazfire-notify-setup --token      add an access token (own server or ntfy account)
+#   sudo dazfire-notify-setup --off        turn notifications off
+# Settings (detail, quiet hours, which events) are in [notify] in /etc/dazfire/dazfire.conf.
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-notify-setup"; exit 1; }
+CONF=/etc/dazfire/dazfire.conf
+TOPIC=/etc/dazfire/notify.topic
+TOKEN=/etc/dazfire/notify.token
+setkey() {  # setkey key value: in [notify], creating the section if needed
+  python3 - "$CONF" "$1" "$2" <<'PY'
+import re, sys
+path, key, val = sys.argv[1:]
+lines = open(path).read().splitlines()
+out, in_sec, done, seen = [], False, False, False
+for ln in lines:
+    if re.match(r"^\[.*\]\s*$", ln):
+        if in_sec and not done:
+            out.append(f"{key} = {val}"); done = True
+        in_sec = ln.strip() == "[notify]"; seen = seen or in_sec
+    elif in_sec and re.match(rf"^{key}\s*=", ln):
+        ln, done = f"{key} = {val}", True
+    out.append(ln)
+if in_sec and not done:
+    out.append(f"{key} = {val}"); done = True
+if not seen:
+    out += ["", "[notify]", f"{key} = {val}"]
+open(path, "w").write("\n".join(out) + "\n")
+PY
+}
+secret_file() { umask 027; printf '%s\n' "$2" > "$1.new"; chown root:dazfire "$1.new"; chmod 0640 "$1.new"; mv -f "$1.new" "$1"; }
+send_test() { cd /opt/dazfire && sudo -u dazfire python3 -B -m dazfire.notify --test; }
+
+case "${1:-}" in
+  --off)  setkey enabled no; systemctl restart dazfire-notify; echo "Notifications off."; exit 0 ;;
+  --test) send_test; exit 0 ;;
+  --server)
+    [[ "${2:-}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] || { echo "Give an https:// server URL"; exit 2; }
+    setkey server "${2%/}" ;;
+  --token)
+    read -rsp "ntfy access token (input hidden; empty removes it): " T; echo
+    if [[ -z "$T" ]]; then rm -f "$TOKEN"; else secret_file "$TOKEN" "$T"; fi; unset T ;;
+  --new-topic) rm -f "$TOPIC" ;;
+  "") ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
+esac
+
+if [[ ! -s "$TOPIC" ]]; then
+  # A long random topic is the "password" for the public ntfy.sh server
+  secret_file "$TOPIC" "dazfire-$(python3 -c 'import secrets; print(secrets.token_urlsafe(18).replace("_", "x").replace("-", "y"))')"
+  echo "Created a new secret topic."
+fi
+T=$(cat "$TOPIC")
+SERVER=$(sed -nE '/^\[notify\]/,/^\[/ s/^server *= *(.*)/\1/p' "$CONF" | head -1); SERVER=${SERVER:-https://ntfy.sh}
+setkey enabled yes
+systemctl daemon-reload
+systemctl enable dazfire-notify >/dev/null 2>&1
+systemctl restart dazfire-notify
+
+cat <<EOT
+
+  On your phone:
+    1. Install the "ntfy" app (Google Play, F-Droid or the App Store).
+    2. Tap +, then "Subscribe to topic" and enter:
+         topic:   $T
+         server:  $SERVER   (the default; change it only for your own server)
+    3. Keep the topic private: anyone who knows it can read the messages.
+EOT
+if command -v qrencode >/dev/null; then
+  echo; echo "  Or scan this on the phone to open the topic:"; qrencode -t ansiutf8 -m 2 "$SERVER/$T"
+fi
+echo
+send_test || echo "Test failed: is the internet reachable from Dazfire? (journalctl -u dazfire-notify)"
+echo "Settings: [notify] in $CONF (detail, quiet_hours, events, max_per_hour). After editing: sudo systemctl restart dazfire-notify"

@@ -10,6 +10,7 @@ Security posture:
   * fixed route table, no file paths from the URL (no traversal)
   * strict CSP + nosniff; the frontend renders all data with textContent,
     so hostile hostnames/DNS names can't inject HTML or script (XSS)
+  * (0.9) everything except the login page needs a session: see auth.py
 """
 import http.client
 import json
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__
 from . import db
+from .auth import Auth, LoginRefused, cookie_token
 from .config import Config
 from .enforce.rules import ENGINE_SIDS, tune_options
 
@@ -34,7 +36,18 @@ FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/login": ("login.html", "text/html; charset=utf-8"),
+    "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
+# Served without logging in: the login page and what it needs to render
+PUBLIC = {"/login", "/login.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png",
+          "/icon-512.png", "/apple-touch-icon.png"}
+COOKIE = "dz_session={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}"
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
                                "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
@@ -335,14 +348,17 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "dazfire"
     sys_version = ""
     api: Api = None
+    auth: Auth = None
     ROUTES = {
         "/api/summary": "summary", "/api/devices": "devices", "/api/device": "device",
         "/api/alerts": "alerts", "/api/fw": "fw", "/api/dns/top": "dns_top",
         "/api/destinations": "destinations",
     }
 
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, extra=None):
         self.send_response(code)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         for k, v in SECURITY_HEADERS.items():
@@ -351,8 +367,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _json(self, code, obj):
-        self._send(code, json.dumps(obj, default=str).encode(), "application/json")
+    def _json(self, code, obj, extra=None):
+        self._send(code, json.dumps(obj, default=str).encode(), "application/json", extra)
+
+    def _token(self):
+        return cookie_token(self.headers.get("Cookie"))
+
+    def _logged_in(self):
+        return self.auth.check(self._token())
 
     def _host_ok(self):
         host = (self.headers.get("Host") or "").strip().lower()
@@ -366,6 +388,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return
         u = urlparse(self.path)
+        if u.path in PUBLIC:
+            name, ctype = FILES[u.path]
+            return self._send(200, (STATIC / name).read_bytes(), ctype)
+        if not self._logged_in():
+            if u.path.startswith("/api/"):
+                return self._json(401, {"error": "login required"})
+            return self._send(302, b"", "text/plain", {"Location": "/login"})
         if u.path == "/api/ai/usage":
             code, obj = ai_call(self.api.cfg, "GET", "/usage")
             return self._json(code, obj)
@@ -411,8 +440,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlparse(self.path).path
         if path not in AI_POST and path not in ENF_POST and path not in ("/api/rules/request", "/api/rules/manual",
-                                                                          "/api/rules/tune"):
+                                                                          "/api/rules/tune", "/api/login",
+                                                                          "/api/logout"):
             return self._json(405, {"error": "read-only"})
+        if path not in ("/api/login",) and not self._logged_in():
+            return self._json(401, {"error": "login required"})
         # CSRF defence: a cross-site form/image can't add custom headers or a JSON
         # content type without a CORS preflight, which this server never approves.
         if self.headers.get("X-Dazfire-Request") != "1" or \
@@ -430,6 +462,18 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, AssertionError):
             return self._json(400, {"error": "invalid JSON"})
         cfg = self.api.cfg
+        if path == "/api/login":
+            try:
+                token = self.auth.login(self.client_address[0], payload.get("password"))
+            except LoginRefused as e:
+                extra = {"Retry-After": str(e.retry_after)} if e.retry_after else None
+                log.warning("dashboard login refused from %s: %s", self.client_address[0], e)
+                return self._json(e.code, {"error": str(e)}, extra)
+            log.info("dashboard login from %s", self.client_address[0])
+            return self._json(200, {"ok": True}, {"Set-Cookie": COOKIE.format(token, 7 * 86400)})
+        if path == "/api/logout":
+            self.auth.logout(self._token())
+            return self._json(200, {"ok": True}, {"Set-Cookie": COOKIE.format("", 0)})
         if path in AI_POST:
             code, obj = ai_call(cfg, "POST", AI_POST[path], payload)
         elif path in ENF_POST:
@@ -470,6 +514,9 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     cfg = Config()
     Handler.api = Api(cfg)
+    Handler.auth = Auth(cfg.web_password_file)
+    if not Handler.auth.configured():
+        log.warning("no dashboard password set: run 'sudo dazfire-set-dashboard-password'")
     srv = ThreadingHTTPServer((cfg.web_bind, cfg.web_port), Handler)
     log.info("dashboard on http://%s:%s/", cfg.web_bind, cfg.web_port)
     srv.serve_forever()

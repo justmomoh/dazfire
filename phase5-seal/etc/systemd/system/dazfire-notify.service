@@ -1,0 +1,35 @@
+[Unit]
+Description=Dazfire notifications (read-only; short messages to your phone via ntfy)
+After=network-online.target dazfire-collector.service dazfire-enforcer.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dazfire
+Group=dazfire
+# Can ask the enforcer which rules are waiting for approval (read-only call)
+SupplementaryGroups=dazfire-ctl
+WorkingDirectory=/opt/dazfire
+ExecStart=/usr/bin/python3 -B -m dazfire.notify
+StateDirectory=dazfire-notify
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=10
+
+# Reads the database, sends HTTPS out. No capabilities, read-only system.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

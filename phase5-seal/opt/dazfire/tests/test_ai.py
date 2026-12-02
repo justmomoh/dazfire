@@ -166,6 +166,14 @@ class TestEngine(unittest.TestCase):
             Engine(cfg, FakeProvider(GOOD)).run("explain_alert", 999)
 
 
+class _LoggedIn:
+    def check(self, token):
+        return True
+
+    def configured(self):
+        return True
+
+
 class TestWebGuards(unittest.TestCase):
     """CSRF + DNS-rebinding guards on the dashboard's AI endpoints."""
 
@@ -175,6 +183,7 @@ class TestWebGuards(unittest.TestCase):
         cls.cfg = make_cfg(tmp)
         _seed(cls.cfg.db, "x")
         web.Handler.api = web.Api(cls.cfg)
+        web.Handler.auth = _LoggedIn()     # login itself is tested in test_login_notify
         cls.srv = web.ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
         cls.port = cls.srv.server_address[1]
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()

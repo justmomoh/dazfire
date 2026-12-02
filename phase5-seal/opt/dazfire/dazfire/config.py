@@ -28,7 +28,9 @@ DEFAULTS = {
     },
     "web": {"bind": "10.10.10.1", "port": "8080",
             # Host headers accepted (DNS-rebinding protection); any port
-            "allowed_hosts": "10.10.10.1,fw.dazfire.home,dazfire.home,localhost,127.0.0.1"},
+            "allowed_hosts": "10.10.10.1,fw.dazfire.home,dazfire.home,localhost,127.0.0.1",
+            # Dashboard login (0.9): PBKDF2 hash, set with dazfire-set-dashboard-password
+            "password_file": "/etc/dazfire/dashboard.pass"},
     "ai": {
         "provider": "anthropic",          # anthropic | offline
         "model": "claude-haiku-5-5",
@@ -82,6 +84,21 @@ DEFAULTS = {
         "noisy_per_day": "50",
         "noisy_per_hour": "20",
     },
+    "notify": {
+        # Phone notifications through ntfy (0.9). Set up with: sudo dazfire-notify-setup
+        "enabled": "no",
+        "server": "https://ntfy.sh",
+        "topic_file": "/etc/dazfire/notify.topic",     # secret-ish: whoever knows it can read
+        "token_file": "/etc/dazfire/notify.token",     # optional access token (own ntfy server/account)
+        "detail": "normal",                            # normal | minimal (no names or addresses)
+        "quiet_hours": "22:00-07:00",                  # held until morning, except urgent ones; empty = off
+        "events": "new_device,approval,ids,doh,health",
+        "ids_min_severity": "1",                       # notify for IDS alerts at this severity or worse
+        "max_per_hour": "12",
+        "interval": "60",
+        "click_url": "http://dazfire.home:8080/",
+        "state_dir": "/var/lib/dazfire-notify",
+    },
     "collector": {"interval": "5", "journal": "yes"},
     "retention": {"flows_days": "7", "dns_days": "7", "alerts_days": "30", "fw_days": "30"},
 }
@@ -110,6 +127,7 @@ class Config:
         self.search_domains = tuple(
             "." + s.strip().strip(".").lower() for s in cp["network"]["search_domains"].split(",") if s.strip())
         self.allowed_hosts = {s.strip().lower() for s in cp["web"]["allowed_hosts"].split(",") if s.strip()}
+        self.web_password_file = cp["web"]["password_file"]
         a = cp["ai"]
         self.ai_provider = a["provider"].strip().lower()
         self.ai_model = a["model"].strip()
@@ -148,6 +166,22 @@ class Config:
         self.doh_unbound_file = d["unbound_file"]
         self.noisy_per_day = cp.getint("alerts", "noisy_per_day")
         self.noisy_per_hour = cp.getint("alerts", "noisy_per_hour")
+        nt = cp["notify"]
+        self.notify_enabled = cp.getboolean("notify", "enabled")
+        self.notify_server = nt["server"].strip()
+        if not self.notify_server.startswith("https://"):
+            raise ValueError("[notify] server must be an https:// URL")
+        self.notify_topic_file, self.notify_token_file = nt["topic_file"], nt["token_file"]
+        self.notify_detail = nt["detail"].strip().lower()
+        if self.notify_detail not in ("normal", "minimal"):
+            raise ValueError("[notify] detail must be normal or minimal")
+        self.notify_quiet_hours = nt["quiet_hours"].strip()
+        self.notify_events = {e.strip() for e in nt["events"].split(",") if e.strip()}
+        self.notify_ids_min_severity = cp.getint("notify", "ids_min_severity")
+        self.notify_max_per_hour = max(1, cp.getint("notify", "max_per_hour"))
+        self.notify_interval = max(15, cp.getint("notify", "interval"))
+        self.notify_click_url = nt["click_url"].strip()
+        self.notify_state_dir = nt["state_dir"]
         self.web_bind = cp["web"]["bind"]
         self.web_port = cp.getint("web", "port")
         self.interval = cp.getfloat("collector", "interval")

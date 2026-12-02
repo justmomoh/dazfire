@@ -195,3 +195,37 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
 - **It only filters what is shown; nothing is deleted.** Records are kept according to `[retention]`: alerts and firewall blocks for 30 days, connections and DNS lookups for 7 days. Device records are kept forever, so a device that returns keeps its history.
 - **Device list:** shows the devices seen in the chosen range, with "X of Y seen" and a **show every device ever seen** checkbox. Devices not seen in the last hour are dimmed.
 - **Unchanged:** the summary tiles keep their own windows (15 min, 24 h), which are written in their labels.
+
+## 9. Version 0.9: dashboard login, phone layout, notifications
+
+### Dashboard login
+- **Viewing the dashboard now needs a password.** It's separate from the approval PIN, which is still required to change anything. `dazfire-set-dashboard-password` refuses a password that is the same as your PIN. The installer asks for the password once.
+- **How it's stored:** as a PBKDF2 hash in `/etc/dazfire/dashboard.pass`. The dashboard can read the file but not write it.
+- **Sessions:** a random token in an HttpOnly, SameSite=Strict cookie. You're logged out after 12 hours idle, and after 7 days at most. Restarting the dashboard or changing the password logs everyone out.
+- **Brute-force protection:**
+  - 5 wrong passwords from one device in 10 minutes locks that device out for 10 minutes.
+  - 30 wrong passwords from anywhere locks all logins for 5 minutes.
+- **Public pages:** only the login page and its icon and style files are served without a session. Every API call returns 401 without one.
+- **One gap:** the dashboard is still plain HTTP on your home network. HTTPS (a home certificate on your phones) is a later step.
+
+### Phone layout and app icon
+- **Small screens:** tiles in two columns, tables scroll sideways, bigger tap targets, and no zooming when you tap into a field on iPhone.
+- **Home-screen icon:** "Add to Home Screen" (Safari) or "Install app" (Chrome) adds a Dazfire icon that opens full-screen.
+
+### Notifications (ntfy)
+- **Setup:** run `sudo dazfire-notify-setup`. It creates a secret topic, shows the topic and a QR code to subscribe in the free **ntfy** app, and sends a test. The installer offers to run it.
+- **Events:**
+  - a new device, with its zone;
+  - a rule waiting for your approval;
+  - a high-severity IDS alert (severity 1 by default);
+  - an always-blocked device trying encrypted DNS;
+  - a Dazfire service stopping for 2 checks in a row, and coming back.
+- **Behaviour:** messages are grouped, limited to 12 per hour, and held during quiet hours (22:00-07:00), except urgent ones. If the internet is down, they wait and are retried for 24 hours. The first run starts from "now", so you don't get a flood of history.
+- **Privacy:** messages pass through the ntfy server. `detail = minimal` sends no names or addresses. Device-supplied names are cut down to safe characters and labelled.
+- **Read-only:** `dazfire-notify` runs unprivileged and can't change anything. **Approvals stay in the dashboard, behind your PIN.**
+- **Settings:** in `[notify]` in `dazfire.conf`. Use your own ntfy server with `--server`, and add an access token with `--token`.
+
+### Tests
+- **95 unit tests**, including the real dashboard server over HTTP: redirect to login, 401s, CSRF on login, cookie flags, logout.
+- **Notifications:** first-run silence, grouping, minimal detail, quiet hours with urgent exceptions, two-strike health checks, offline retry and the hourly limit.
+- **The ntfy request** was checked against a local stand-in for the ntfy server, but not against ntfy.sh itself.
