@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Which devices may open the Dazfire dashboard and SSH from the Trusted network.
+#   sudo dazfire-admin-devices                    show the list and whether it's enforced
+#   sudo dazfire-admin-devices add <mac|ip> [name]  e.g. add 10.10.10.100 laptop
+#   sudo dazfire-admin-devices remove <mac|ip>
+#   sudo dazfire-admin-devices on                 enforce: only listed devices (refuses if it would
+#                                                 lock out the SSH session you're using; --force overrides)
+#   sudo dazfire-admin-devices off                any Trusted device can reach the login page again
+# The Management port always works, whatever the list says: it's the way back in.
+# Remote access over Tailscale is separate: sudo dazfire-remote-access
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-admin-devices"; exit 1; }
+case "${1:-show}" in
+  show|add|remove|on|off) ;;
+  -h|--help|help) sed -n '2,10p' "$0"; exit 0 ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
+esac
+cd /opt/dazfire && exec python3 -B -m dazfire.access "$@"

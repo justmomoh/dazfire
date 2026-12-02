@@ -26,6 +26,10 @@ Version 0.6 additions (device groups):
    encrypted DNS is always rejected, wherever they are plugged in.
 8. Works without an Untrusted interface (simple mode: one flat network).
 9. (0.7) The Isolated port, when defined, is always DoH-blocked too.
+10. (0.10) Access to Dazfire itself: sets dz_admin / dz_admin_on (dashboard
+    and SSH allowlist by MAC) and dz_remote_if (Tailscale), filled from the
+    root-only include /etc/dazfire/fw/access.nft. The Management port is never
+    affected.
 
 Usage: patch_nft.py IN OUT [--lan-policy log|block]
 """
@@ -52,6 +56,31 @@ UNTRUSTED_INPUT = """\
         # Dazfire: Untrusted group: no SSH, no dashboard, wherever the device is plugged in
         ether saddr @dz_untrusted tcp dport { 22, 8080 } counter drop
 """
+
+ACCESS_SETS = """
+    # Dazfire: who may reach the dashboard/SSH (dazfire-admin-devices, dazfire-remote-access)
+    set dz_admin {
+        type ether_addr
+        comment "Dazfire: devices allowed to reach the dashboard and SSH"
+    }
+    set dz_admin_on {
+        type ifname
+        comment "Dazfire: allowlist enforced on these interfaces (empty = off)"
+    }
+    set dz_remote_if {
+        type ifname
+        comment "Dazfire: remote-access interface (tailscale0 when on)"
+    }
+"""
+
+ACCESS_INPUT = """\
+        # Dazfire: dashboard/SSH allowlist (only when dz_admin_on holds the Trusted interface)
+        iifname @dz_admin_on tcp dport { 22, 8080 } ether saddr != @dz_admin counter drop
+        # Dazfire: remote access over Tailscale, to the dashboard and SSH only
+        iifname @dz_remote_if ip daddr $ROUTER_LAN tcp dport { 22, 8080 } accept
+"""
+
+ACCESS_INCLUDE = 'include "/etc/dazfire/fw/access.nft"'
 
 INPUT_LO = re.compile(r'^(\s*iif "lo" accept\s*\n)', re.M)
 
@@ -95,7 +124,15 @@ def patch_enforcement(text):
         text = text[:m.end()] + UNTRUSTED_SET + text[m.end():]
     if not INPUT_LO.search(text):
         raise SystemExit("could not find 'iif \"lo\" accept' in the input chain")
-    text = INPUT_LO.sub(lambda m: m.group(1) + UNTRUSTED_INPUT, text, count=1)
+    # Access to Dazfire itself (0.10): sets after dz_untrusted, rules right after the Untrusted-group rule
+    text = re.sub(r"\n    # Dazfire: who may reach the dashboard/SSH.*?\n    set dz_remote_if \{.*?\n    \}\n", "\n", text,
+                  flags=re.S)
+    text = "".join(ln for ln in text.splitlines(keepends=True)
+                   if "@dz_admin" not in ln and "@dz_remote_if" not in ln
+                   and "# Dazfire: dashboard/SSH allowlist" not in ln and "# Dazfire: remote access over" not in ln)
+    m = re.search(r"\n    set dz_untrusted \{.*?\n    \}\n", text, re.S)
+    text = text[:m.end()] + ACCESS_SETS + text[m.end():]
+    text = INPUT_LO.sub(lambda m: m.group(1) + UNTRUSTED_INPUT + ACCESS_INPUT, text, count=1)
     if not FWD_HOOK.search(text):
         raise SystemExit("could not find the forward chain hook line")
     text = FWD_HOOK.sub(lambda m: m.group(1) + "\n" + ENFORCE_BLOCK, text, count=1)
@@ -162,7 +199,7 @@ def patch(text, lan_policy="log"):
     # remove earlier Phase 5 pieces so the patch is idempotent
     text = re.sub(r"\n    # Known DoH resolver addresses.*?\n    set dz_doh_watch_if \{.*?\n    \}\n", "\n", text, flags=re.S)
     text = re.sub(r"\n        # --- Dazfire DoH/DoT bypass protection.*?# --- end DoH/DoT -+\n", "\n", text, flags=re.S)
-    text = "\n".join(ln for ln in text.split("\n") if ln.strip() != DOH_INCLUDE)
+    text = "\n".join(ln for ln in text.split("\n") if ln.strip() not in (DOH_INCLUDE, ACCESS_INCLUDE))
     m = re.search(r"\n    set dz_noinet \{.*?\n    \}\n", text, re.S)
     if not m:
         raise SystemExit("could not find 'set dz_noinet' after the Phase 4 patch")
@@ -176,7 +213,7 @@ def patch(text, lan_policy="log"):
         raise SystemExit("could not find 'ct state established,related accept' in the forward chain")
     text = text[:est.start()] + "\n" + DOH_RULES + text[est.start():]
     text = re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n\n" + \
-        DOH_INCLUDE + "\n"
+        DOH_INCLUDE + "\n" + ACCESS_INCLUDE + "\n"
     return text
 
 

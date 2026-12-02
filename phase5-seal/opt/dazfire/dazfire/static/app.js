@@ -433,10 +433,9 @@ async function tuneRule(g, action) {
 }
 
 async function loadNoisy() {
-  const rows = await api("/api/alerts/noisy");
+  const res = await api("/api/alerts/noisy");
   const kept = keepUntil();
-  const shown = rows.filter((g) => !(kept[g.sid + "|" + (g.mac || "")] > Date.now()));
-  $("#noisy-card").classList.toggle("hidden", shown.length === 0);
+  const shown = res.alerts.filter((g) => !(kept[g.sid + "|" + (g.mac || "")] > Date.now()));
   fill("#noisy", shown.map((g) => {
     const who = g.mac ? hostCell((g.hostname || "(no hostname)") + " · " + g.ip, "")
                       : el("span", "every device (packet-level event)");
@@ -461,7 +460,8 @@ async function loadNoisy() {
     keep.addEventListener("click", () => { keepRow(g.sid + "|" + (g.mac || "")); loadNoisy(); });
     btns.append(keep);
     return [g.count_24h, g.count_1h, sevCell(g.severity), g.signature, who, btns];
-  }), "Nothing noisy.");
+  }), "Nothing noisy right now (threshold: " + res.per_day + " a day or " + res.per_hour +
+      " an hour for one alert on one device).");
 }
 
 async function manualRule(type) {

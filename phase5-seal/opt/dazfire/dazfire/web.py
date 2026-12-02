@@ -412,7 +412,9 @@ class Handler(BaseHTTPRequestHandler):
                         if p.get("action") == "limit":
                             tuned.add((p.get("sid"), "limit"))
             try:
-                return self._json(200, self.api.noisy({}, tuned))
+                return self._json(200, {"alerts": self.api.noisy({}, tuned),
+                                        "per_day": self.api.cfg.noisy_per_day,
+                                        "per_hour": self.api.cfg.noisy_per_hour})
             except Exception:
                 log.exception("noisy alerts failed")
                 return self._json(500, {"error": "internal error"})

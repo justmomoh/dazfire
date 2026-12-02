@@ -229,3 +229,35 @@ Settings are in the `[doh]` section of `/etc/dazfire/dazfire.conf`: list URLs, s
 - **95 unit tests**, including the real dashboard server over HTTP: redirect to login, 401s, CSRF on login, cookie flags, logout.
 - **Notifications:** first-run silence, grouping, minimal detail, quiet hours with urgent exceptions, two-strike health checks, offline retry and the hourly limit.
 - **The ntfy request** was checked against a local stand-in for the ntfy server, but not against ntfy.sh itself.
+
+## 10. Version 0.10: who can reach Dazfire, from where
+
+### Dashboard and SSH allowlist (`dazfire-admin-devices`)
+```bash
+sudo dazfire-admin-devices add 10.10.10.100 laptop      # by IP (looked up) or MAC
+sudo dazfire-admin-devices add 10.10.10.102 phone
+sudo dazfire-admin-devices on                           # enforce
+sudo dazfire-admin-devices                              # show
+sudo dazfire-admin-devices off                          # back to any Trusted device
+```
+- **When it's on,** only the listed devices (by MAC) can open the dashboard (8080) or SSH (22) from the Trusted network. Other Trusted devices keep internet and DNS; they just can't reach Dazfire itself.
+- **It won't lock you out:** it refuses to switch on if the SSH session you're typing in comes from a device that isn't listed (`--force` overrides this). The **Management port is never affected**, so it's always the way back in.
+- **How it works:** the rules are permanent and the lists live in sets. They're filled from `/etc/dazfire/fw/access.nft`, which is root-only, like the DoH list. The state is kept in `/etc/dazfire/access.json`.
+
+### Remote access through Tailscale (`dazfire-remote-access`)
+```bash
+sudo dazfire-remote-access setup     # install, sign in, open the dashboard/SSH to your tailnet
+sudo dazfire-remote-access status
+sudo dazfire-remote-access off
+```
+- **What's exposed:** Dazfire offers your Tailscale devices exactly one address, its own `10.10.10.1`, and only the dashboard and SSH on it. Nothing else on your home network can be reached through Tailscale, and **no port is opened on your internet connection.**
+- **Firewall:** Tailscale runs with `--netfilter-mode=off` and `--accept-dns=false`. Dazfire's own rules decide what `tailscale0` can reach.
+- **Two one-time steps in the Tailscale admin console:** approve the `10.10.10.1/32` route, and turn off key expiry for "dazfire". The setup command prints both.
+- **Away from home:** turn Tailscale on in your phone, then open `http://10.10.10.1:8080`. You still need the dashboard password.
+- **Not tested here:** the real Tailscale install and sign-in. The tests stand in a fake `tailscale0` interface to check the firewall side.
+
+### Also
+- **The "Noisy alerts" card always shows.** When nothing qualifies it says "Nothing noisy right now (threshold: 50 a day or 20 an hour…)".
+- **Tests:**
+  - 101 unit tests.
+  - `../tests/e2e_hw.py`: 102/102. New checks: listed vs unlisted devices, the Management-port rescue, and a far-away Tailscale phone that reaches the dashboard and SSH but not your PC or DNS.

@@ -36,6 +36,10 @@ Encrypted DNS (DoH/DoT/DoQ) is always blocked for Untrusted, Guest, Isolated and
 - It works on phones and can be added to the home screen.
 - Phone notifications through the ntfy app: `sudo dazfire-notify-setup`.
 
+**Access to Dazfire itself (0.10):**
+- `sudo dazfire-admin-devices` limits the dashboard and SSH to the devices you list. The Management port always works.
+- `sudo dazfire-remote-access setup` reaches the dashboard from anywhere through Tailscale, without opening a port.
+
 ## What's in the kit
 
 | Folder | What it is |
@@ -45,7 +49,7 @@ Encrypted DNS (DoH/DoT/DoQ) is always blocked for Untrusted, Guest, Isolated and
 | `../phase2-see/` … `../phase5-seal/` | Visibility, AI, approvals, encrypted-DNS protection and device groups. The `dazfire-hw.zip` download bundles them next to these folders as `phase2/`-`phase5/` |
 | `ap-guides/` | Plain router in AP mode, ASUS ExpertWiFi, TP-Link Omada |
 | `openwrt/` | Linksys WRT3200ACM flash guide and `dazfire-ap-setup.sh` |
-| `tests/e2e_hw.py` | Real-packet test with three kinds of access point (90 checks) |
+| `tests/e2e_hw.py` | Real-packet test with three kinds of access point (102 checks) |
 
 ## Upgrading your running box (about 15 minutes)
 
@@ -104,6 +108,6 @@ No recabling is needed. `ports.conf` already matches how your box is cabled toda
 - the Linksys with VLAN 10/30/40 and a PS5 on LAN 3;
 - an ASUS-style AP with untagged Home, VLAN 30 Things and VLAN 40 Guest.
 
-Each run also covers the wired Trusted port, the Isolated port, the Management port and the internet side. **90/90 checks pass**, with and without the kernel's bridge-netfilter module. The sandbox kernel has no 802.1Q support, so the test models each VLAN as its own link; actual tagging is confirmed on the real box with `dazfire-check-ap`.
+Each run also covers the wired Trusted port, the Isolated port, the Management port and the internet side. **102/102 checks pass**, with and without the kernel's bridge-netfilter module. The sandbox kernel has no 802.1Q support, so the test models each VLAN as its own link; actual tagging is confirmed on the real box with `dazfire-check-ap`.
 
 Testing also found that giving Suricata a third capture interface with `--set` crashes it (Suricata 7). Dazfire now writes the capture list to an include file, which was tested to start capture threads on all three zones.

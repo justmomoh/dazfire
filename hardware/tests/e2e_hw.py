@@ -25,7 +25,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.normpath(os.path.join(HERE, ".."))
-NS = ("dzR", "dzW", "dzAP", "dzPC", "dzIso", "dzMgmt", "dzHome", "dzThings", "dzPS5", "dzGuest")
+NS = ("dzR", "dzW", "dzAP", "dzPC", "dzIso", "dzMgmt", "dzHome", "dzThings", "dzPS5", "dzGuest", "dzTS")
 WEB, DOH = "93.184.215.14", "9.9.9.9"
 results = []
 
@@ -113,6 +113,7 @@ def build(ap_type, tmp, ifaces, rules, vlan_ok):
     link("dzR", PORTS["TRUSTED_PORT"], "dzPC", "eth0")
     link("dzR", PORTS["ISOLATED_PORT"], "dzIso", "eth0")
     link("dzR", PORTS["MGMT"], "dzMgmt", "eth0")
+    link("dzR", "tailscale0", "dzTS", "ts0")   # stands in for Tailscale: a phone far away
     link("dzR", AP, "dzAP", "upl")            # untagged traffic on the AP cable
     if vlan_ok:
         for vid in (10, 30, 40):
@@ -149,6 +150,10 @@ def build(ap_type, tmp, ifaces, rules, vlan_ok):
     for ip in (WEB, DOH, "8.8.8.8"):
         ns("dzW", f"ip addr add {ip}/32 dev lo")
     ns("dzW", "ip route add 10.10.0.0/16 via 198.51.100.1")
+    ns("dzR", "ip addr add 100.64.0.1/32 dev tailscale0"); ns("dzR", "ip link set tailscale0 up")
+    ns("dzR", "ip route add 100.100.1.2/32 dev tailscale0")
+    ns("dzTS", "ip addr add 100.100.1.2/32 dev ts0"); ns("dzTS", "ip link set ts0 up")
+    ns("dzTS", "ip route add 100.64.0.1/32 dev ts0"); ns("dzTS", "ip route add 10.10.10.0/24 via 100.64.0.1")
     hosts = {"dzPC": ("eth0", "10.10.10.110"), "dzIso": ("eth0", "10.10.50.110"), "dzMgmt": ("eth0", "10.10.99.100")}
     hosts.update({c: ("wlan0", ip) for c, (_, ip) in clients.items()})
     for c, (dev, ip) in hosts.items():
@@ -171,6 +176,27 @@ def expect(name, n, proto, ip, port, want, contains=None):
 
 def mac(n, dev="wlan0"):
     return ns(n, f"cat /sys/class/net/{dev}/address").strip()
+
+
+def access_checks():
+    print("  -- 0.10: dashboard allowlist and remote access")
+    pc = mac("dzPC", "eth0")
+    expect("Remote access off: far-away phone -> dashboard BLOCKED", "dzTS", "tcp", "10.10.10.1", 8080, "TIMEOUT")
+    ns("dzR", f"sh -c 'printf \"add element inet filter dz_admin {{ {pc} }}\\nadd element inet filter dz_admin_on "
+              f"{{ \\\"br-trusted\\\" }}\\nadd element inet filter dz_remote_if {{ \\\"tailscale0\\\" }}\\n\" | nft -f -'")
+    expect("Allowlist on: listed PC -> dashboard", "dzPC", "tcp", "10.10.10.1", 8080, "OPEN")
+    expect("Allowlist on: listed PC -> SSH", "dzPC", "tcp", "10.10.10.1", 22, "OPEN")
+    expect("Allowlist on: unlisted Trusted phone -> dashboard BLOCKED", "dzHome", "tcp", "10.10.10.1", 8080, "TIMEOUT")
+    expect("Allowlist on: unlisted phone -> SSH BLOCKED", "dzHome", "tcp", "10.10.10.1", 22, "TIMEOUT")
+    expect("...unlisted phone still has internet and DNS", "dzHome", "tcp", WEB, 443, "OPEN")
+    expect("...Management port still works (rescue)", "dzMgmt", "tcp", "10.10.99.1", 22, "OPEN")
+    expect("Remote on: far-away phone -> dashboard", "dzTS", "tcp", "10.10.10.1", 8080, "OPEN")
+    expect("Remote on: far-away phone -> SSH", "dzTS", "tcp", "10.10.10.1", 22, "OPEN")
+    expect("Remote: far-away phone -> Trusted PC BLOCKED (only Dazfire itself)", "dzTS", "tcp", "10.10.10.110", 7000, "TIMEOUT")
+    expect("Remote: far-away phone -> DNS on Dazfire BLOCKED", "dzTS", "udp", "10.10.10.1", 53, "TIMEOUT")
+    ns("dzR", "sh -c 'printf \"flush set inet filter dz_admin\\nflush set inet filter dz_admin_on\\n"
+              "flush set inet filter dz_remote_if\\n\" | nft -f -'")
+    expect("Allowlist off again: phone -> dashboard", "dzHome", "tcp", "10.10.10.1", 8080, "OPEN")
 
 
 def common_checks():
@@ -260,7 +286,9 @@ def main():
     text = open(rules + ".p1").read()
     check("Untrusted, Guest and Isolated are always DoH-blocked",
           re.search(r"set dz_doh_block_if \{\s*type ifname\s*elements = \{ \$IOT, \$GUEST, \$ISO \}", text) is not None)
-    open(rules, "w").write(text.replace("/etc/dazfire/doh/doh-v4.nft", inc))
+    acc = os.path.join(tmp, "access.nft")
+    open(acc, "w").write("# empty: allowlist off, remote off\n")
+    open(rules, "w").write(text.replace("/etc/dazfire/doh/doh-v4.nft", inc).replace("/etc/dazfire/fw/access.nft", acc))
     vlan_ok = subprocess.run("ip netns add dzVT && ip netns exec dzVT ip link add vt type veth peer name vtb && "
                              "ip netns exec dzVT ip link add link vt name vt.5 type vlan id 5",
                              shell=True, capture_output=True).returncode == 0
@@ -281,6 +309,8 @@ def main():
                   all(f"{p}@" in members or f"{p} " in members for p in (AP, f"{AP}.10", PORTS["TRUSTED_PORT"])),
                   members.replace("\n", " | "))
             common_checks()
+            if ap_type == "asus":
+                access_checks()
             if ap_type == "plain":
                 plain_checks()
             else:

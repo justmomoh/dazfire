@@ -39,6 +39,9 @@ say "DoH state directory (root-only: nftables loads a file from here)"
 install -d -m 0755 -o root -g root /etc/dazfire/doh
 [[ -f /etc/dazfire/doh/doh-v4.nft ]] || printf '# Filled by dazfire-doh-update\n' > /etc/dazfire/doh/doh-v4.nft
 chmod 0644 /etc/dazfire/doh/doh-v4.nft
+# 0.10: dashboard/SSH allowlist and remote access (root-only include, filled from access.json)
+install -d -m 0755 -o root -g root /etc/dazfire/fw
+( cd /opt/dazfire && python3 -B -m dazfire.access render-file ) || fail "could not write /etc/dazfire/fw/access.nft"
 UF=/etc/unbound/unbound.conf.d/zz-dazfire-doh.conf
 [[ -f "$UF" ]] || printf '# Filled by dazfire-doh-update\nserver:\n    local-zone: "use-application-dns.net." always_nxdomain\n' > "$UF"
 chmod 0644 "$UF"
@@ -58,6 +61,8 @@ install -m 0755 usr/local/sbin/dazfire-doh-policy /usr/local/sbin/dazfire-doh-po
 install -m 0755 usr/local/sbin/dazfire-set-pin /usr/local/sbin/dazfire-set-pin
 install -m 0755 usr/local/sbin/dazfire-set-dashboard-password /usr/local/sbin/dazfire-set-dashboard-password
 install -m 0755 usr/local/sbin/dazfire-notify-setup /usr/local/sbin/dazfire-notify-setup
+install -m 0755 usr/local/sbin/dazfire-admin-devices /usr/local/sbin/dazfire-admin-devices
+install -m 0755 usr/local/sbin/dazfire-remote-access /usr/local/sbin/dazfire-remote-access
 command -v qrencode >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qrencode >/dev/null 2>&1 || true
 for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"

@@ -122,7 +122,9 @@ def main():
     text = open(RULESET).read()
     if 'include "/etc/dazfire/doh/doh-v4.nft"' not in text:
         raise SystemExit("ruleset is not Phase 5 patched (run patch_nft.py first)")
-    open(rs, "w").write(text.replace("/etc/dazfire/doh/doh-v4.nft", inc))
+    acc = os.path.join(tmp, "access.nft")
+    open(acc, "w").write("# allowlist off, remote off\n")
+    open(rs, "w").write(text.replace("/etc/dazfire/doh/doh-v4.nft", inc).replace("/etc/dazfire/fw/access.nft", acc))
     srv = setup(rs)
 
     cfg = types.SimpleNamespace(doh_ip_sources=["list"], doh_domain_sources=[], doh_block_relay=False,
