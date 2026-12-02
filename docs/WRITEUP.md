@@ -2,7 +2,7 @@
 
 Nov 8, 2026 · Momoh
 
-Dazfire is a home firewall I designed and built from open-source parts, then extended with an AI analyst that explains alerts in plain English and drafts firewall rules from plain-English requests. Because the AI reads text attackers control, such as device hostnames and DNS names, it is defended in layers: it can only propose restrictions, a separate enforcer validates every proposal, and nothing changes without the homeowner's PIN. The prompt-injection red-team suite passes 9 of 9 cases against Claude Haiku 5.5. A fifth phase closes the encrypted-DNS bypass: IoT devices can no longer skip Dazfire's DNS filtering by sending DNS inside HTTPS, TLS or QUIC.
+Dazfire is a home firewall I designed and built from open-source parts. Since late November 2026 it has been the live router for my 14-device home network. An AI analyst explains alerts in plain English and drafts firewall rules from plain-English requests. Because the AI reads text attackers control, such as device hostnames and DNS names, it is defended in layers: it can only propose restrictions, a separate enforcer validates every proposal, and nothing changes without the homeowner's PIN. Real traffic exposed six bugs the lab missed, each fixed and covered by a test. The project has 101 unit tests, a 102-check real-packet test, and a prompt-injection red-team suite that passes 9 of 9 cases against Claude Haiku 5.5.
 
 ## Overview
 
@@ -10,22 +10,24 @@ Dazfire started from a question: could I build something like Firewalla, the app
 
 **The problem.** Consumer routers show almost nothing about what devices on a home network are doing. Commercial security boxes do better, but they are closed, cloud-dependent, and their AI features sit on top of the product rather than at its core. And any AI that reads network data is reading text that attackers can write: a device chooses its own hostname, and malware chooses the domain names it looks up.
 
-**What I built.** A working router and firewall running in a VMware lab, built in five phases:
+**What I built.** A router and firewall built in five phases in a VMware lab, then moved onto real hardware at home:
 
 1. **Protect:** a default-deny firewall, network segmentation that isolates untrusted IoT devices, and DNS filtering that can't be bypassed with a hardcoded resolver.
 2. **See:** network monitoring and intrusion detection (Zeek and Suricata), feeding a device inventory and a dashboard.
 3. **Explain:** an AI analyst (Claude Haiku 5.5) that explains alerts and answers questions in plain English, defended against prompt injection and tested by a red-team suite.
 4. **Act, with approval:** the AI drafts firewall rules from requests like "block internet for the smart TV every night"; a separate enforcer validates them, and they take effect only after the homeowner approves with a PIN.
-5. **Seal:** devices can't escape DNS filtering with encrypted DNS. Known DNS-over-HTTPS resolvers and DNS-over-TLS/QUIC are blocked for IoT devices and logged for the LAN, from lists that Dazfire treats as untrusted input.
+5. **Seal:** devices can't escape DNS filtering with encrypted DNS. Known DNS-over-HTTPS resolvers and DNS-over-TLS/QUIC are blocked for Untrusted, Guest and Isolated devices and logged for Trusted ones, from lists that Dazfire treats as untrusted input.
+6. **Live at home (versions 0.6 to 0.10):** one network layout for any access point, device groups, guarded alert tuning, a dashboard login, phone notifications, and control over who can reach the firewall itself.
 
-**Scope.** Dazfire is a home lab and portfolio project, not a product. Every phase has written acceptance tests, and every phase was verified on the running system before moving on. All code is original; no Firewalla code was used.
+**Scope.** Dazfire is a portfolio project running on my own home network, not a product. Every phase has written acceptance tests, and every phase was verified on the running system before moving on. All code is original; no Firewalla code was used.
 
 |  |  |
 | --- | --- |
 | **Lab** | VMware Workstation on a spare desktop (i7-4770, 32 GB). Three VMs: the firewall, a LAN client, and a simulated IoT device |
+| **Home** | Lenovo P340 Tiny (i7-10700T, 32 GB) with a 4-port Intel network card, and a Linksys WRT3200ACM on OpenWrt as the access point. 14 real devices |
 | **Stack** | Debian 13, nftables, Kea DHCP, Unbound DNS, Suricata 7.0.10, Zeek 8.0.11, Python standard library only, Claude API |
-| **Testing** | 60 automated tests, a 9-case red-team suite, and two real-packet test harnesses (22 and 21 checks) using Linux network namespaces |
-| **Delivery** | Five idempotent installers with backups, validation before every change, and automatic rollback |
+| **Testing** | 101 unit tests, a 9-case red-team suite, and real-packet test harnesses in Linux network namespaces (102 checks for the home layout, 21 for encrypted DNS) |
+| **Delivery** | One installer for a fresh box or an in-place upgrade, with backups, validation before every change, and automatic rollback |
 | **Cost to run the AI** | About $0.0008 per alert explanation; $0.0058 for a full red-team run |
 
 ## Architecture
