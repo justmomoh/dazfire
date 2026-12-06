@@ -118,7 +118,7 @@ for s in nftables unbound dazfire-collector dazfire-enforcer dazfire-ai dazfire-
 done
 /usr/local/sbin/dazfire-doh-policy | sed 's/^/  /'
 echo -n "  Firefox canary (should be NXDOMAIN): "
-dig +short +comments @127.0.0.1 use-application-dns.net | grep -o 'status: [A-Z]*' || true
+dig +noall +comments +time=2 +tries=1 @127.0.0.1 use-application-dns.net | grep -o 'status: [A-Z]*' || echo "(no answer)"
 python3 -c "import sys; sys.path.insert(0,'/opt/dazfire'); import dazfire; print('  version', dazfire.__version__)"
 if ! grep -qE '^enabled *= *yes' <(sed -n '/^\[notify\]/,/^\[/p' /etc/dazfire/dazfire.conf) && [[ -t 0 ]]; then
   echo
