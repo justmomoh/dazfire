@@ -2,7 +2,7 @@
 # Dazfire access-point setup for a Linksys WRT3200ACM running OpenWrt.
 # Turns the router into a plain access point + VLAN switch for Dazfire:
 #
-#   Wi-Fi "Home"   5 GHz    -> VLAN 10 -> Dazfire Trusted   (10.10.10.0/24)
+#   Wi-Fi "Home"   5 GHz    -> untagged -> Dazfire Trusted  (10.10.10.0/24)
 #   Wi-Fi "Things" 2.4 GHz  -> VLAN 30 -> Dazfire Untrusted (10.10.30.0/24)
 #   Wi-Fi "Guest"  2.4 GHz  -> VLAN 40 -> Dazfire Guest     (10.10.40.0/24, clients isolated)
 #   LAN 1, LAN 2   -> VLAN 10 (Trusted)     LAN 3, LAN 4 -> VLAN 30 (Untrusted)
@@ -76,7 +76,7 @@ echo "$CC" | grep -qE '^[A-Z]{2}$' || die "country code must be two letters, e.g
 
 cat <<EOF
 
-  Home   "$HOME_SSID"   5 GHz   -> VLAN $VLAN_TRUSTED  (Trusted)
+  Home   "$HOME_SSID"   5 GHz   -> untagged  (Trusted)
   Things "$THINGS_SSID" 2.4 GHz -> VLAN $VLAN_UNTRUSTED  (Untrusted)
   Guest  "$GUEST_SSID"  2.4 GHz -> VLAN $VLAN_GUEST  (Guest, clients isolated)
   LAN 1-2 Trusted, LAN 3-4 Untrusted, Internet port = uplink to Dazfire
@@ -99,7 +99,7 @@ add_vlan() {  # vid ports...
   uci set "network.$s.vlan=$vid"
   for p in "$@"; do uci add_list "network.$s.ports=$p"; done
 }
-add_vlan "$VLAN_TRUSTED"   lan1:u* lan2:u* wan:t
+add_vlan "$VLAN_TRUSTED"   lan1:u* lan2:u* wan:u*     # Trusted leaves untagged (Dazfire 0.10.2+)
 add_vlan "$VLAN_UNTRUSTED" lan3:u* lan4:u* wan:t
 add_vlan "$VLAN_GUEST"     wan:t
 

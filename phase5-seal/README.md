@@ -265,3 +265,10 @@ sudo dazfire-remote-access off
 ### 0.10.1
 
 - **"Dazfire restarted" notification.** After any reboot (a power cut, an update, a manual restart), your phone gets one message saying when Dazfire came back and roughly how long it was down. It's sent even during quiet hours. If the internet comes back after Dazfire does, the message waits and is retried. Restarting a service without rebooting the box sends nothing.
+
+### 0.10.2
+
+- **Trusted is untagged only (fixes Wi-Fi on the ASUS ExpertWiFi EBR63).** The AP port used to accept Trusted both untagged and as VLAN 10. With both on one cable, Dazfire's bridge copied every broadcast it heard untagged back out tagged; the ASUS then saw its own clients' addresses coming from the cable and stopped delivering DHCP replies to them. `VLAN_TRUSTED=none` is now the default, so there is no `AP.10` interface. An AP that tags its main network can still set `VLAN_TRUSTED=10`.
+- **`dazfire-check-ap` counts only frames arriving from the AP** (`tcpdump -Q in`), so Dazfire's own outgoing copies can't make a network look live. It also warns when no Trusted traffic arrives at all.
+- **OpenWrt script:** Home now leaves the Linksys untagged.
+- **Tests:** `../tests/e2e_hw.py` 136/136 with a fourth, tagged-Trusted access point and checks that the default creates no `AP.10`.

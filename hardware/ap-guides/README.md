@@ -5,7 +5,6 @@ Dazfire's **AP port** accepts any access point. What the AP sends decides how mu
 | The AP sends | Dazfire puts it on | What you get |
 |---|---|---|
 | Untagged traffic (any normal router in AP mode) | **Trusted** | One network. Sort devices with **Move to Untrusted…** (groups by MAC) |
-| VLAN 10 | **Trusted** | Same as untagged; your Linksys uses this |
 | VLAN 30 | **Untrusted** (10.10.30.x) | Real separation: these devices can't start connections to Trusted |
 | VLAN 40 | **Guest** (10.10.40.x) | Internet only |
 
@@ -30,7 +29,7 @@ The router's own "guest network" usually stops working in AP mode, or it isn't r
 
 ## Linksys WRT3200ACM with OpenWrt
 
-Already set up: see `../openwrt/README.md`. It tags Home with VLAN 10, Things with 30 and Guest with 40, which keeps working on the AP port unchanged.
+Already set up: see `../openwrt/README.md`. Since 0.10.2 Home leaves the Linksys untagged; Things is VLAN 30 and Guest VLAN 40. A Linksys set up with an older script tags Home with VLAN 10: re-run `dazfire-ap-setup.sh`, or set `VLAN_TRUSTED=10` in `ports.conf`.
 
 ## ASUS ExpertWiFi (EBR63 and similar)
 

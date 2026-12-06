@@ -4,12 +4,12 @@ The WRT3200ACM stops being your router. It becomes an access point plus a small 
 
 | On the Linksys | Goes to | Dazfire zone |
 |---|---|---|
-| Wi-Fi **Home** (5 GHz) | VLAN 10 | Trusted |
+| Wi-Fi **Home** (5 GHz) | untagged | Trusted |
 | Wi-Fi **Things** (2.4 GHz) | VLAN 30 | Untrusted |
 | Wi-Fi **Guest** (2.4 GHz, guests can't see each other) | VLAN 40 | Guest (internet only) |
-| LAN 1, LAN 2 | VLAN 10 | Trusted |
+| LAN 1, LAN 2 | untagged | Trusted |
 | LAN 3, LAN 4 (PS5 etc.) | VLAN 30 | Untrusted |
-| **Internet** port | uplink to Dazfire `enp2s0f2`, VLANs 10/30/40 tagged | (trunk) |
+| **Internet** port | uplink to Dazfire `enp2s0f2`, Home untagged, VLANs 30/40 tagged | (trunk) |
 | The AP itself | 10.10.10.2 | managed from Trusted only |
 
 **Known limitation:** this router's Wi-Fi driver (`mwlwifi`) is no longer developed. WPA3 isn't available, so the networks use WPA2 with strong passwords. Some owners report occasional Wi-Fi drop-outs. If that happens, any VLAN-capable access point can replace it later with the same VLAN numbers, and Dazfire needs no changes.

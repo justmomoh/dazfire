@@ -1,9 +1,9 @@
-# Dazfire 0.7, hardware edition: one box, any access point
+# Dazfire 0.10.2, hardware edition: one box, any access point
 
 ```
  Modem ─── eno2        Internet
            enp2s0f2    Wi-Fi access point ── Linksys / ASUS / any router in AP mode
-                         untagged, VLAN 10 → Trusted     10.10.10.0/24
+                         untagged          → Trusted     10.10.10.0/24
                          VLAN 30           → Untrusted   10.10.30.0/24
                          VLAN 40           → Guest       10.10.40.0/24
            enp2s0f0    Trusted, wired     (desktop, spare)
@@ -46,10 +46,10 @@ Encrypted DNS (DoH/DoT/DoQ) is always blocked for Untrusted, Guest, Isolated and
 |---|---|
 | `install.sh` | **The one command.** Fresh box: network + Phases 2-5. Existing Dazfire: upgrades in place |
 | `phase1/` | The network: `ports.conf` (which port does what), `render.py` (builds every config), `dazfire-check-ap` |
-| `../phase2-see/` … `../phase5-seal/` | Visibility, AI, approvals, encrypted-DNS protection and device groups. The `dazfire-hw.zip` download bundles them next to these folders as `phase2/`-`phase5/` |
+| `phase2/`-`phase5/` | Visibility, AI, approvals, encrypted-DNS protection and device groups (code v0.7.0) |
 | `ap-guides/` | Plain router in AP mode, ASUS ExpertWiFi, TP-Link Omada |
 | `openwrt/` | Linksys WRT3200ACM flash guide and `dazfire-ap-setup.sh` |
-| `tests/e2e_hw.py` | Real-packet test with three kinds of access point (102 checks) |
+| `tests/e2e_hw.py` | Real-packet test with four kinds of access point (136 checks) |
 
 ## Upgrading your running box (about 15 minutes)
 
@@ -73,7 +73,7 @@ No recabling is needed. `ports.conf` already matches how your box is cabled toda
    | Test | How | Expect |
    |---|---|---|
    | Wi-Fi still fine | Phone on Home and Things, open a website | Both load |
-   | AP check | `sudo dazfire-check-ap 30` while using a phone on each network | VLAN 10, 30 and 40 all show frames |
+   | AP check | `sudo dazfire-check-ap 30` while using a phone on each network | Untagged, VLAN 30 and 40 show frames |
    | Isolated port | Laptop on `enp2s0f1`: open a website, then try `http://10.10.10.1:8080` | Website loads (10.10.50.x address), dashboard times out |
    | Management door | Laptop on `enp2s0f3`: `ssh dazzle@10.10.99.1` | Works |
    | Dashboard | **http://dazfire.home:8080** | New "Network separation" tile |
@@ -97,7 +97,7 @@ No recabling is needed. `ports.conf` already matches how your box is cabled toda
 
 - **Devices on the same Wi-Fi network talk to each other inside the access point**, without passing through Dazfire. This applies to two cameras on Things, two devices on a plain AP, and devices on a switch plugged into the Isolated port. Every boundary between zones is enforced, because crossing one means passing through Dazfire.
 - **Guest isn't inventoried or watched by the IDS**, for visitors' privacy. Isolated is: those are your own devices.
-- **VLAN 10 and untagged traffic are the same Trusted network.** Don't set an access point to bridge its untagged traffic and VLAN 10 together on its uplink: that creates a loop. Ordinary APs do one or the other.
+- **Trusted is the AP's untagged (main) network.** Leave `VLAN_TRUSTED=none` in `ports.conf` (the default since 0.10.2). Only an access point that insists on tagging its main network needs `VLAN_TRUSTED=10`. Accepting both on one cable made Dazfire copy every untagged broadcast back out tagged, and an ASUS EBR63 then lost track of its own Wi-Fi clients (phones got "could not get IP address").
 - **PS5 and UPnP:** Dazfire doesn't do UPnP (a deliberate security choice), so expect NAT Type 2, which is normal.
 - **DHCP for late arrivals:** `dazfire-dhcp-watch` restarts Kea when a zone's port comes up, for example the first laptop on the Isolated port.
 
@@ -105,9 +105,10 @@ No recabling is needed. `ports.conf` already matches how your box is cabled toda
 
 `tests/e2e_hw.py` renders the configs with the real `phase1/render.py`, brings them up with `ifup`, loads the real patched firewall rules, and sends real packets through **three different access points**:
 - a plain router in AP mode;
-- the Linksys with VLAN 10/30/40 and a PS5 on LAN 3;
-- an ASUS-style AP with untagged Home, VLAN 30 Things and VLAN 40 Guest.
+- the Linksys with untagged Home, VLAN 30/40 and a PS5 on LAN 3;
+- an ASUS-style AP with untagged Home, VLAN 30 Things and VLAN 40 Guest;
+- an AP that tags its main network, with `VLAN_TRUSTED=10`.
 
-Each run also covers the wired Trusted port, the Isolated port, the Management port and the internet side. **102/102 checks pass**, with and without the kernel's bridge-netfilter module. The sandbox kernel has no 802.1Q support, so the test models each VLAN as its own link; actual tagging is confirmed on the real box with `dazfire-check-ap`.
+Each run also covers the wired Trusted port, the Isolated port, the Management port and the internet side. **136/136 checks pass**, with and without the kernel's bridge-netfilter module. The sandbox kernel has no 802.1Q support, so the test models each VLAN as its own link; actual tagging is confirmed on the real box with `dazfire-check-ap`.
 
 Testing also found that giving Suricata a third capture interface with `--set` crashes it (Suricata 7). Dazfire now writes the capture list to an include file, which was tested to start capture threads on all three zones.

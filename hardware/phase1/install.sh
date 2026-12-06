@@ -27,11 +27,12 @@ ip -br link | grep -v '^lo ' || true
 PLAN=$(python3 -B render.py plan "${OVR[@]}") || exit 1
 eval "$PLAN"     # WAN AP_PORT TRUSTED_PORT ISOLATED_PORT MGMT WIFI VLAN_*  (validated by render.py)
 GUEST="$AP_PORT.$VLAN_GUEST"
+if [[ $VLAN_TRUSTED == none ]]; then TDESC="untagged        "; else TDESC="untagged + VLAN $VLAN_TRUSTED"; fi
 cat <<EOF
 
   Internet   $WAN            -> modem / ISP router
   Wi-Fi AP   $AP_PORT        -> Linksys, ASUS, or any router in AP mode
-                 untagged + VLAN $VLAN_TRUSTED -> Trusted    10.10.10.0/24
+                 $TDESC -> Trusted    10.10.10.0/24
                  VLAN $VLAN_UNTRUSTED            -> Untrusted  10.10.30.0/24
                  VLAN $VLAN_GUEST            -> Guest      10.10.40.0/24 (internet only)
   Trusted    ${TRUSTED_PORT:-(none)}        wired Trusted device

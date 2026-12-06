@@ -1,4 +1,4 @@
-"""Real-packet test for Dazfire 0.7: one layout, any access point.
+"""Real-packet test for Dazfire 0.10.2: one layout, any access point.
 
 Usage (as root, on a Linux box or VM you can experiment on, never the live firewall):
     sudo python3 e2e_hw.py              (BRNF=0 / BRNF=1 to test both bridge-netfilter modes)
@@ -9,8 +9,12 @@ real packets through:
   * the REAL ruleset after the Phase 4/5 patcher
 Access points (on Dazfire's AP port, enp2s0f2):
   plain    any Wi-Fi router in AP mode: everything untagged
-  linksys  OpenWrt WRT3200ACM: Home=VLAN 10, Things=30 (+ PS5 on LAN 3), Guest=40, nothing untagged
+  linksys  OpenWrt WRT3200ACM: Home untagged, Things=30 (+ PS5 on LAN 3), Guest=40
   asus     ASUS ExpertWiFi style: Home untagged, Things=30, Guest=40
+  tagged   an AP that tags its main network: Home=VLAN 10, with VLAN_TRUSTED=10 set
+The first three use the default VLAN_TRUSTED=none: no AP.10 interface exists, so
+Dazfire can't reflect untagged broadcasts back onto the cable tagged (the loop that
+broke DHCP on a real ASUS EBR63).
 Always present: wired Trusted PC (enp2s0f0), Isolated device (enp2s0f1),
 management laptop (enp2s0f3), the internet (eno2).
 If the kernel has no 802.1Q support, each VLAN is modelled as its own link with
@@ -93,10 +97,12 @@ AP = PORTS["AP_PORT"]
 # client -> (vlan or None for untagged, ip, gateway) per access point type
 APS = {
     "plain":   {"dzHome": (None, "10.10.10.120"), "dzThings": (None, "10.10.10.121"), "dzPS5": (None, "10.10.10.122")},
-    "linksys": {"dzHome": (10, "10.10.10.120"), "dzThings": (30, "10.10.30.120"), "dzPS5": (30, "10.10.30.130"),
+    "linksys": {"dzHome": (None, "10.10.10.120"), "dzThings": (30, "10.10.30.120"), "dzPS5": (30, "10.10.30.130"),
                 "dzGuest": (40, "10.10.40.120")},
     "asus":    {"dzHome": (None, "10.10.10.120"), "dzThings": (30, "10.10.30.120"), "dzGuest": (40, "10.10.40.120")},
+    "tagged":  {"dzHome": (10, "10.10.10.120"), "dzThings": (30, "10.10.30.120"), "dzGuest": (40, "10.10.40.120")},
 }
+TAGGED = {"tagged"}   # layouts rendered with VLAN_TRUSTED=10
 
 
 def build(ap_type, tmp, ifaces, rules, vlan_ok):
@@ -116,10 +122,10 @@ def build(ap_type, tmp, ifaces, rules, vlan_ok):
     link("dzR", "tailscale0", "dzTS", "ts0")   # stands in for Tailscale: a phone far away
     link("dzR", AP, "dzAP", "upl")            # untagged traffic on the AP cable
     if vlan_ok:
-        for vid in (10, 30, 40):
+        for vid in ((10, 30, 40) if ap_type in TAGGED else (30, 40)):
             ns("dzAP", f"ip link add link upl name upl.{vid} type vlan id {vid}")
     else:
-        for vid in (10, 30, 40):
+        for vid in ((10, 30, 40) if ap_type in TAGGED else (30, 40)):
             link("dzR", f"{AP}.{vid}", "dzAP", f"upl.{vid}")
     # the AP: one bridge per network it serves
     clients = APS[ap_type]
@@ -234,7 +240,7 @@ def plain_checks():
 
 def vlan_checks(ap_type):
     print(f"  -- {ap_type}: real separation from VLANs")
-    home = "Wi-Fi Home (VLAN 10)" if ap_type == "linksys" else "Wi-Fi Home (untagged)"
+    home = "Wi-Fi Home (VLAN 10)" if ap_type in TAGGED else "Wi-Fi Home (untagged)"
     expect(f"{home} -> internet", "dzHome", "tcp", WEB, 443, "OPEN")
     expect(f"{home} -> dashboard", "dzHome", "tcp", "10.10.10.1", 8080, "OPEN")
     expect(f"{home} <-> wired Trusted PC", "dzHome", "tcp", "10.10.10.110", 7000, "OPEN")
@@ -273,6 +279,17 @@ def main():
     args = " ".join(f"--{k} {v}" for k, v in PORTS.items())
     sh(f"DZ_SYSFS={sysfs} python3 -B {KIT}/phase1/render.py render {tmp} {args}")
     ifaces, rules = os.path.join(tmp, "interfaces"), os.path.join(tmp, "nftables.conf")
+    t10 = os.path.join(tmp, "t10")
+    sh(f"DZ_SYSFS={sysfs} python3 -B {KIT}/phase1/render.py render {t10} {args} --VLAN_TRUSTED 10")
+    itext = open(ifaces).read()
+    check("Default (VLAN_TRUSTED=none): no AP.10 interface, br-trusted = AP + wired port",
+          f"{AP}.10" not in itext and re.search(rf"bridge_ports {AP} {PORTS['TRUSTED_PORT']}\n", itext) is not None)
+    t10text = open(os.path.join(t10, "interfaces")).read()
+    check("VLAN_TRUSTED=10: AP.10 is created and joins br-trusted",
+          f"auto {AP}.10" in t10text and f"bridge_ports {AP} {AP}.10 {PORTS['TRUSTED_PORT']}" in t10text)
+    bad = subprocess.run(f"DZ_SYSFS={sysfs} python3 -B {KIT}/phase1/render.py plan {args} --VLAN_TRUSTED 30",
+                         shell=True, capture_output=True, text=True)
+    check("VLAN_TRUSTED equal to the Untrusted VLAN is refused", bad.returncode != 0 and "differ" in bad.stderr)
     import json
     kea = json.loads(re.sub(r"^\s*//.*$", "", open(os.path.join(tmp, "kea-dhcp4.conf")).read(), flags=re.M))["Dhcp4"]
     check("Kea: Trusted, Untrusted, Guest, Isolated and Mgmt subnets",
@@ -289,6 +306,11 @@ def main():
     acc = os.path.join(tmp, "access.nft")
     open(acc, "w").write("# empty: allowlist off, remote off\n")
     open(rules, "w").write(text.replace("/etc/dazfire/doh/doh-v4.nft", inc).replace("/etc/dazfire/fw/access.nft", acc))
+    r10 = os.path.join(t10, "nftables.conf")
+    sh(f"python3 -B {patcher} {r10} {r10}.p1 --lan-policy log")
+    open(r10, "w").write(open(r10 + ".p1").read().replace("/etc/dazfire/doh/doh-v4.nft", inc)
+                         .replace("/etc/dazfire/fw/access.nft", acc))
+    variant = {False: (ifaces, rules), True: (os.path.join(t10, "interfaces"), r10)}
     vlan_ok = subprocess.run("ip netns add dzVT && ip netns exec dzVT ip link add vt type veth peer name vtb && "
                              "ip netns exec dzVT ip link add link vt name vt.5 type vlan id 5",
                              shell=True, capture_output=True).returncode == 0
@@ -296,8 +318,9 @@ def main():
     print("(br_netfilter mode: BRNF=" + os.environ.get("BRNF", "unset") + "; VLANs modelled as " +
           ("real 802.1Q)" if vlan_ok else "one link per VLAN: no 802.1Q in this kernel)"))
 
-    for ap_type in ("plain", "linksys", "asus"):
+    for ap_type in ("plain", "linksys", "asus", "tagged"):
         print(f"\n== Access point: {ap_type}")
+        ifaces, rules = variant[ap_type in TAGGED]
         procs, _ = build(ap_type, tmp, ifaces, rules, vlan_ok)
         try:
             addrs = ns("dzR", "ip -br addr")
@@ -305,8 +328,10 @@ def main():
                   all(a in addrs for a in ("10.10.10.1/24", "10.10.30.1/24", "10.10.40.1/24", "10.10.50.1/24", "10.10.99.1/24")),
                   addrs.replace("\n", " | ")[:300])
             members = ns("dzR", "ip -br link show master br-trusted")
-            check("br-trusted = AP port untagged + VLAN 10 + wired Trusted port",
-                  all(f"{p}@" in members or f"{p} " in members for p in (AP, f"{AP}.10", PORTS["TRUSTED_PORT"])),
+            want = (AP, f"{AP}.10", PORTS["TRUSTED_PORT"]) if ap_type in TAGGED else (AP, PORTS["TRUSTED_PORT"])
+            has = lambda p: f"{p}@" in members or f"{p} " in members
+            check("br-trusted = " + " + ".join(want) + ("" if ap_type in TAGGED else f" (no {AP}.10)"),
+                  all(has(p) for p in want) and (ap_type in TAGGED or not has(f"{AP}.10")),
                   members.replace("\n", " | "))
             common_checks()
             if ap_type == "asus":
