@@ -7,7 +7,8 @@ Dazfire notifications (0.9): tell the owner's phone about what matters, via ntfy
 
 Events: new_device, approval (a rule waits for the PIN), ids (high-severity IDS
 alert), doh (an always-blocked device tried encrypted DNS), health (a Dazfire
-service stopped, or came back).
+service stopped, or came back; and Dazfire itself restarted, with roughly how
+long it was down).
 
 Design:
   * Read-only. This service can't change anything: it reads Dazfire's database,
@@ -64,8 +65,9 @@ def in_quiet(spec, now=None):
 
 
 class Notifier:
-    def __init__(self, cfg, send=None, clock=time.time, services=None, pending=None):
+    def __init__(self, cfg, send=None, clock=time.time, services=None, pending=None, boot=None):
         self.cfg = cfg
+        self._boot = boot or _boot_info
         self.clock = clock
         self._send = send or self._ntfy
         self._services = services or self._systemd_states
@@ -150,6 +152,17 @@ class Notifier:
                                    safe_text(r.get("description"), 160)})
                 self.state["pending_seen"] = [r["id"] for r in pend]
         if "health" in on:
+            boot_id, booted_at = self._boot()
+            last_alive = self.state.get("alive")
+            if boot_id and self.state.get("boot_id") not in (None, boot_id):
+                when = time.strftime("%H:%M", time.localtime(booted_at))
+                line = f"Dazfire restarted at {when} and is protecting the network again"
+                if last_alive and booted_at > last_alive:
+                    mins = int((booted_at - last_alive) // 60)
+                    line += (f" (down for about {mins} min)" if mins >= 1 else "")
+                ev.append({"kind": "health", "ts": now, "urgent": True, "priority": 4, "line": line})
+            if boot_id:
+                self.state["boot_id"] = boot_id
             down = self.state.setdefault("down", {})
             for svc, st in self._services().items():
                 n = down.get(svc, 0)
@@ -207,6 +220,7 @@ class Notifier:
         left = [e for e in ready if e["kind"] not in done]
         self.state["queue"] = held + left
         self.state["sent"] = sent
+        self.state["alive"] = now                # last moment Dazfire was known to be up
         self._save()
 
     # ---------------- outside world ----------------
@@ -246,6 +260,18 @@ class Notifier:
         from .web import enf_call
         code, ov = enf_call(self.cfg, "GET", "/rules")
         return ov.get("pending", []) if code == 200 else None
+
+
+def _boot_info():
+    """(boot id, boot time): the id changes on every boot of the machine."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            bid = f.read().strip()
+        with open("/proc/uptime") as f:
+            up = float(f.read().split()[0])
+        return bid, time.time() - up
+    except (OSError, ValueError):
+        return None, None
 
 
 def _read(path):

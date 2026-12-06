@@ -261,3 +261,7 @@ sudo dazfire-remote-access off
 - **Tests:**
   - 101 unit tests.
   - `../tests/e2e_hw.py`: 102/102. New checks: listed vs unlisted devices, the Management-port rescue, and a far-away Tailscale phone that reaches the dashboard and SSH but not your PC or DNS.
+
+### 0.10.1
+
+- **"Dazfire restarted" notification.** After any reboot (a power cut, an update, a manual restart), your phone gets one message saying when Dazfire came back and roughly how long it was down. It's sent even during quiet hours. If the internet comes back after Dazfire does, the message waits and is retried. Restarting a service without rebooting the box sends nothing.

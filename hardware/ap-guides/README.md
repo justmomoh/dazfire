@@ -45,6 +45,12 @@ The ExpertWiFi line supports VLANs and up to five networks ("SDN" profiles). Men
 7. **Optional, wired devices on the ASUS's LAN ports:** set a port to **Access mode** with the *Things* profile (VLAN 30) to make whatever is plugged into it Untrusted, for example a PS5.
 8. **Check it from Dazfire:** run `sudo dazfire-check-ap`. With a phone on each network, it should report *Untrusted LIVE* and *Guest LIVE*.
 
+**Smart-home devices (tips that usually matter):**
+- **Things on 2.4 GHz only:** cheap plugs and sensors can't use 5 GHz, and band steering ("Smart Connect") confuses them.
+- **Things on WPA2-Personal**, not WPA2/WPA3 mixed. If some devices still won't join, turn off Wi-Fi 6 (802.11ax) for that network or band.
+- **WPS pairing** (some door sensors need it) normally works only on the **main** network, so a WPS-paired device joins Trusted. Afterwards, use **Move to Untrusted…** in the dashboard, or re-pair it to Things through its app if the app allows.
+- **Use the same network names and passwords as your old access point.** Devices then move across on their own.
+
 **If VLAN 30 or 40 never shows up** in AP mode, this ASUS model or firmware doesn't send tagged SSIDs while in AP mode. You still have a working Trusted network with groups, and any other VLAN-capable AP will do the rest.
 
 ## TP-Link Omada EAP (standalone, no controller)

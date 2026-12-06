@@ -180,8 +180,10 @@ class TestNotify(unittest.TestCase):
 
     def make(self, extra="", send=None):
         cfg = _cfg(self.d, extra)
+        self.boot = ["boot-1", self.clock.t - 3600]
         return cfg, Notifier(cfg, send=send or self.sent.append, clock=self.clock,
-                             services=lambda: dict(self.svc), pending=lambda: list(self.pend))
+                             services=lambda: dict(self.svc), pending=lambda: list(self.pend),
+                             boot=lambda: tuple(self.boot))
 
     def add_device(self, cfg, mac, ip, host, seg):
         c = db.connect_rw(cfg.db)
@@ -332,6 +334,29 @@ class TestNotify(unittest.TestCase):
             f.write("bad topic; rm -rf\n")
         with self.assertRaises(RuntimeError):
             n._send({"title": "t", "message": "m", "priority": 3})
+
+    def test_restart_notice(self):
+        """0.10.1: after a reboot (power cut, update), one message saying Dazfire is back."""
+        cfg, n = self.make()
+        n.cycle()
+        n.cycle()
+        self.assertEqual(self.sent, [])                    # first run, same boot: nothing
+        last = self.clock.t
+        self.clock.t += 20 * 60                            # 20 minutes without power...
+        self.boot = ["boot-2", last + 17 * 60]             # ...machine back 3 minutes ago
+        n2 = Notifier(cfg, send=self.sent.append, clock=self.clock, services=lambda: dict(self.svc),
+                      pending=lambda: [], boot=lambda: tuple(self.boot))
+        n2.cycle()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["title"], "Dazfire health")
+        self.assertIn("restarted at", self.sent[0]["message"])
+        self.assertIn("down for about 17 min", self.sent[0]["message"])
+        n2.cycle()
+        self.assertEqual(len(self.sent), 1)                # told once
+        n3 = Notifier(cfg, send=self.sent.append, clock=self.clock, services=lambda: dict(self.svc),
+                      pending=lambda: [], boot=lambda: tuple(self.boot))
+        n3.cycle()
+        self.assertEqual(len(self.sent), 1)                # service restart, same boot: silent
 
     def test_safe_name(self):
         self.assertEqual(safe_name("cam\nNew rule approved!"), '"camNewruleapproved" (device-supplied name)')
