@@ -19,7 +19,7 @@ if (( UPGRADE )); then
 else
   say "Step 1 of 5: the network"
 fi
-"$KIT/phase1/install.sh" "$@" || fail "network step failed; nothing after it was changed"
+DAZFIRE_TOPLEVEL=1 "$KIT/phase1/install.sh" "$@" || fail "network step failed; nothing after it was changed"
 
 run() {  # run <phase folder> <script>
   # the download keeps phaseN/ next to this file; the GitHub repo names them ../phase2-see etc.

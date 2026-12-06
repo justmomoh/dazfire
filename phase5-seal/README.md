@@ -272,3 +272,8 @@ sudo dazfire-remote-access off
 - **`dazfire-check-ap` counts only frames arriving from the AP** (`tcpdump -Q in`), so Dazfire's own outgoing copies can't make a network look live. It also warns when no Trusted traffic arrives at all.
 - **OpenWrt script:** Home now leaves the Linksys untagged.
 - **Tests:** `../tests/e2e_hw.py` 136/136 with a fourth, tagged-Trusted access point and checks that the default creates no `AP.10`.
+
+### 0.10.3
+
+- **The network step can't be run on its own any more on an installed box.** Running `phase1/install.sh` by itself replaced the firewall with the base ruleset, and the dashboard showed "Enforcer problem: dz_noinet … dz_untrusted: No such file or directory". It now stops and points to the top-level `./install.sh`, which rebuilds the network and re-applies Phases 2 and 5.
+- The Phase 5 installer shows the Firefox canary's DNS status again.

@@ -11,6 +11,15 @@ cd "$(dirname "$0")"
 say()  { echo; echo "== $* =="; }
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail "Run as root (sudo ./install.sh)"
+# On a box that already runs Dazfire, this step rewrites the firewall to the base
+# ruleset. Phase 5 must re-apply its additions straight after, so only the
+# top-level installer may run it there (0.10.3: running it alone dropped the
+# dz_noinet / dz_untrusted sets and the enforcer reported errors).
+if [[ -f /etc/systemd/system/dazfire-enforcer.service && "${DAZFIRE_TOPLEVEL:-}" != 1 ]]; then
+  fail "Dazfire is already installed here. Run the top-level installer instead:
+    cd $(cd .. && pwd) && sudo ./install.sh
+  It rebuilds the network and then re-applies Phases 2 and 5 (rules, PIN and history are kept)."
+fi
 
 YES=0 OVR=()
 while (( $# )); do
