@@ -15,6 +15,9 @@ CREATE INDEX IF NOT EXISTS idx_rules_status ON rules(status);
 CREATE TABLE IF NOT EXISTS device_names (
     mac TEXT PRIMARY KEY, name TEXT, updated REAL
 );
+CREATE TABLE IF NOT EXISTS device_forget (
+    mac TEXT PRIMARY KEY, ts REAL
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, ts REAL, rule_id INTEGER, event TEXT, detail TEXT
 );
@@ -51,6 +54,14 @@ class Store:
                            (mac, name, time.time()))
         else:
             self.c.execute("DELETE FROM device_names WHERE mac=?", (mac,))
+
+    def forgets(self):
+        self.c.execute("DELETE FROM device_forget WHERE ts < ?", (time.time() - 30 * 86400,))
+        return {r["mac"]: r["ts"] for r in self.c.execute("SELECT mac, ts FROM device_forget")}
+
+    def add_forget(self, mac, ts):
+        self.c.execute("INSERT INTO device_forget(mac, ts) VALUES(?,?) "
+                       "ON CONFLICT(mac) DO UPDATE SET ts=excluded.ts", (mac, ts))
 
     def get(self, rid):
         return self.c.execute("SELECT * FROM rules WHERE id=?", (rid,)).fetchone()

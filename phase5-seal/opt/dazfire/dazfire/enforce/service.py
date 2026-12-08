@@ -57,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
                 out = self.enf.reject(req.get("id"))
             elif self.path == "/name":
                 out = self.enf.rename(req.get("mac"), req.get("name"), req.get("pin"))
+            elif self.path == "/forget":
+                out = self.enf.forget(req.get("mac"), req.get("pin"))
             elif self.path == "/remove":
                 out = self.enf.remove(req.get("id"), req.get("pin"))
             else:

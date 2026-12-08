@@ -61,7 +61,12 @@ SECURITY_HEADERS = {
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 
-RANGES_H = (1, 24, 168, 720)   # dashboard time range: 1 h, 24 h, 7 days, 30 days
+RANGES_H = (1, 24, 168, 720)
+ACTIVE_S = 900                 # "Active now" = seen in the last 15 minutes
+FW_KINDS = {                   # /api/fw?kind=
+    "doh": ("dz-doh", "dz-dot"),               # encrypted-DNS bypass blocked
+    "doh_seen": ("dz-doh-seen", "dz-dot-seen"),  # encrypted DNS seen on Trusted (allowed, logged)
+}   # dashboard time range: 1 h, 24 h, 7 days, 30 days
 
 
 def _since(qs, default=24):
@@ -111,18 +116,22 @@ class Api:
         return closing(db.connect_ro(self.cfg.db))
 
     def summary(self, qs):
-        day = time.time() - 86400
+        """Home-page numbers. 0.11.1: they follow the dashboard's time range (?hours=)."""
+        day = _since(qs)
         with self.conn() as c:
             one = lambda sql, *a: c.execute(sql, a).fetchone()[0]
             return {
                 "generated": time.time(),
                 "version": __version__,
+                "hours": int(round((time.time() - day) / 3600)),
                 "devices": one("SELECT COUNT(*) FROM devices"),
-                "devices_active": one("SELECT COUNT(*) FROM devices WHERE last_seen > ?", time.time() - 900),
+                "devices_seen": one("SELECT COUNT(*) FROM devices WHERE last_seen >= ?", day),
+                "devices_active": one("SELECT COUNT(*) FROM devices WHERE last_seen > ?", time.time() - ACTIVE_S),
                 "devices_new_24h": one("SELECT COUNT(*) FROM devices WHERE first_seen > ?", day),
-                "devices_flagged": one("SELECT COUNT(*) FROM devices WHERE hostname_flags != ''"),
+                "devices_flagged": len(self.flagged(qs, c)),
                 "alerts_24h": one("SELECT COUNT(*) FROM alerts WHERE ts > ?", day),
-                "fw_drops_24h": one("SELECT COUNT(*) FROM fw_events WHERE ts > ?", day),
+                "fw_drops_24h": one("SELECT COUNT(*) FROM fw_events WHERE ts > ? AND prefix NOT IN "
+                                    "('dz-doh','dz-dot','dz-doh-seen','dz-dot-seen')", day),
                 "flows_24h": one("SELECT COUNT(*) FROM flows WHERE ts > ?", day),
                 "dns_24h": one("SELECT COUNT(*) FROM dns WHERE ts > ?", day),
                 "dns_nx_24h": one("SELECT COUNT(*) FROM dns WHERE ts > ? AND rcode='NXDOMAIN'", day),
@@ -198,17 +207,56 @@ class Api:
         return sorted(out, key=lambda g: -g["count_24h"])[:30]
 
     def devices(self, qs):
-        """Devices seen in the time range (?hours=), or every device ever seen (?all=1).
-        Device records are never deleted, so a device that comes back keeps its history."""
+        """Devices seen in the time range (?hours=), every device ever seen (?all=1),
+        devices that joined in the range (?new=1) or devices online now (?active=1).
+        Records are kept until the owner chooses Forget, so a device that comes back
+        keeps its history."""
         q = ("SELECT mac, ip, hostname, name, hostname_flags, segment, first_seen, last_seen, "
              "lease_expire, bytes_out, bytes_in, flows FROM devices")
+        now = time.time()
         with self.conn() as c:
             total = c.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
             if qs.get("all", ["0"])[0] == "1":
                 rows = _rows(c.execute(q + " ORDER BY segment, ip"))
+            elif qs.get("active", ["0"])[0] == "1":
+                rows = _rows(c.execute(q + " WHERE last_seen > ? ORDER BY segment, ip", (now - ACTIVE_S,)))
+            elif qs.get("new", ["0"])[0] == "1":
+                rows = _rows(c.execute(q + " WHERE first_seen >= ? ORDER BY first_seen DESC", (_since(qs),)))
             else:
                 rows = _rows(c.execute(q + " WHERE last_seen >= ? ORDER BY segment, ip", (_since(qs),)))
+        for r in rows:
+            r["online"] = (r["last_seen"] or 0) > now - ACTIVE_S
         return {"devices": rows, "total": total}
+
+    def flagged(self, qs, c=None):
+        """Devices worth a look in the time range, and why: an odd self-chosen name,
+        serious IDS alerts (severity 1-2), or traffic the firewall blocked."""
+        if c is None:
+            with self.conn() as c2:
+                return {"devices": self.flagged(qs, c2)}
+        since = _since(qs)
+        out = {}
+        for d in c.execute("SELECT mac, ip, hostname, name, hostname_flags, segment, first_seen, last_seen "
+                           "FROM devices WHERE last_seen >= ? OR hostname_flags != ''", (since,)).fetchall():
+            reasons = []
+            if d["hostname_flags"]:
+                reasons.append("odd device name: " + d["hostname_flags"].replace("_", " ").replace(",", ", "))
+            if d["ip"]:
+                n, top = c.execute("SELECT COUNT(*), MIN(severity) FROM alerts WHERE ts >= ? AND severity <= 2 "
+                                   "AND (src_ip=? OR dst_ip=?)", (since, d["ip"], d["ip"])).fetchone()
+                if n:
+                    reasons.append(f"{n} serious IDS alert{'s' if n != 1 else ''}"
+                                   + (" (highest: severity 1)" if top == 1 else ""))
+            n = c.execute("SELECT COUNT(*) FROM fw_events WHERE ts >= ? AND (mac=? OR (src_ip=? AND src_ip IS NOT NULL)) "
+                          "AND prefix NOT IN ('dz-doh-seen','dz-dot-seen')", (since, d["mac"], d["ip"])).fetchone()[0]
+            if n:
+                reasons.append(f"{n} blocked by the firewall")
+            if reasons:
+                row = dict(d)
+                row["reasons"] = reasons
+                row["online"] = (d["last_seen"] or 0) > time.time() - ACTIVE_S
+                out[d["mac"]] = row
+        return list(out.values())
 
     def device(self, qs):
         mac = (qs.get("mac", [""])[0]).lower()
@@ -245,11 +293,19 @@ class Api:
                 (_since(qs), _limit(qs))))
 
     def fw(self, qs):
+        kind = qs.get("kind", [""])[0]
+        doh = FW_KINDS["doh"] + FW_KINDS["doh_seen"]
+        if kind in FW_KINDS:
+            where, args = f"AND f.prefix IN ({','.join('?' * len(FW_KINDS[kind]))})", FW_KINDS[kind]
+        elif kind == "other":
+            where, args = f"AND f.prefix NOT IN ({','.join('?' * len(doh))})", doh
+        else:
+            where, args = "", ()
         with self.conn() as c:
             return _rows(c.execute(
                 "SELECT f.ts, f.prefix, f.in_if, f.out_if, f.mac, f.src_ip, f.dst_ip, f.proto, "
                 "f.dst_port, d.hostname, d.name FROM fw_events f LEFT JOIN devices d ON d.mac=f.mac "
-                "WHERE f.ts > ? ORDER BY f.ts DESC LIMIT ?", (_since(qs), _limit(qs))))
+                f"WHERE f.ts > ? {where} ORDER BY f.ts DESC LIMIT ?", (_since(qs), *args, _limit(qs))))
 
     def dns_top(self, qs):
         with self.conn() as c:
@@ -305,7 +361,7 @@ def enf_call(cfg, method, path, payload=None):
 AI_POST = {"/api/ai/explain-alert": "/explain_alert", "/api/ai/explain-device": "/explain_device",
            "/api/ai/ask": "/ask"}
 ENF_POST = {"/api/rules/approve": "/approve", "/api/rules/reject": "/reject", "/api/rules/remove": "/remove",
-            "/api/devices/name": "/name"}   # 0.11: rename a device (PIN checked by the enforcer)
+            "/api/devices/name": "/name", "/api/devices/forget": "/forget"}   # 0.11: rename a device (PIN checked by the enforcer)
 MANUAL_TYPES = ("quarantine_device", "block_device_internet", "untrust_device")
 # Rule types that would cut the approving device off from this dashboard
 LOCKOUT_TYPES = ("quarantine_device", "untrust_device")
@@ -354,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
     ROUTES = {
         "/api/summary": "summary", "/api/devices": "devices", "/api/device": "device",
         "/api/alerts": "alerts", "/api/fw": "fw", "/api/dns/top": "dns_top",
-        "/api/destinations": "destinations",
+        "/api/destinations": "destinations", "/api/devices/flagged": "flagged",
     }
 
     def _send(self, code, body, ctype, extra=None):

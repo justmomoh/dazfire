@@ -14,9 +14,9 @@
 </head>
 <body>
   <header>
-    <div class="brand"><span class="logo"></span>Dazfire <small id="version">home firewall</small></div>
+    <a class="brand" href="#/"><span class="logo"></span>Dazfire <small id="version">home firewall</small></a>
     <div class="head-right">
-      <label class="muted" title="Filters what the tables show. Nothing is deleted: alerts and firewall blocks are kept 30 days, connections and DNS 7 days, devices forever.">Show
+      <label class="muted" title="Filters what is shown. Nothing is deleted: alerts and firewall blocks are kept 30 days, connections and DNS 7 days, devices until you choose Forget.">Show
         <select id="range">
           <option value="1">last hour</option>
           <option value="24" selected>last 24 hours</option>
@@ -28,94 +28,185 @@
       <button type="button" class="ghost small" id="logout">Log out</button>
     </div>
   </header>
+  <nav id="nav">
+    <a href="#/" data-nav="home">Home</a>
+    <a href="#/devices" data-nav="devices">Devices</a>
+    <a href="#/alerts" data-nav="alerts">Security alerts</a>
+    <a href="#/blocks" data-nav="blocks">Blocked</a>
+    <a href="#/dns" data-nav="dns">Encrypted DNS</a>
+    <a href="#/protection" data-nav="protection">Protection</a>
+    <a href="#/rules" data-nav="rules">Rules <span id="nav-pending" class="badge hidden"></span></a>
+  </nav>
 
   <main>
-    <section class="tiles" id="tiles"></section>
-
-    <section class="card ask">
-      <h2>Ask Dazfire</h2>
-      <p class="hint">Questions about your network, answered by AI from Dazfire's data. The AI can explain and suggest, but it can't change anything.</p>
-      <form id="ask-form" class="ask-row">
-        <input id="ask-input" maxlength="500" autocomplete="off"
-               placeholder="e.g. Is anything on my network behaving suspiciously today?">
-        <button type="submit" id="ask-btn">Ask</button>
-      </form>
-    </section>
-
-    <section class="card" id="rules">
-      <h2>Firewall rules</h2>
-      <p class="hint">Tell Dazfire what to block. The AI drafts proposals, Dazfire checks them, and nothing changes until you approve with your PIN. Dazfire can only add restrictions; removing one also needs your PIN.</p>
-      <form id="rule-form" class="ask-row">
-        <input id="rule-input" maxlength="500" autocomplete="off"
-               placeholder="e.g. Block internet for iot-sim every night from 21:00 to 07:00">
-        <button type="submit" id="rule-btn">Propose</button>
-      </form>
-      <div id="rule-ai"></div>
-      <div id="pin-status"></div>
-      <h3>Waiting for your approval</h3>
-      <div id="rules-pending"></div>
-      <h3>Active rules</h3>
-      <div id="rules-active"></div>
-      <details class="history"><summary>History</summary><div id="rules-history"></div></details>
-    </section>
-
+    <!-- Shared AI answer panel: shows on whichever page asked -->
     <section class="card hidden" id="ai-panel">
       <div class="ai-head"><h2 id="ai-title">AI analysis</h2><button type="button" class="ghost" id="ai-close">Close</button></div>
       <div id="ai-body"></div>
     </section>
 
-    <section class="card">
-      <h2>Devices <span class="range-label"></span></h2>
-      <div class="dev-filter muted"><span id="dev-count"></span>
-        <label><input type="checkbox" id="dev-all"> show every device ever seen</label></div>
-      <p class="hint">A device picks its own name, so treat it as untrusted (odd ones are flagged). Click a row for details, and use <strong>Rename</strong> there to give a device a name you'll recognise.</p>
-      <table id="devices"><thead><tr>
-        <th>Segment</th><th>IP</th><th>Name</th><th>MAC</th><th>Flows</th><th>Sent</th><th>Received</th><th>First seen</th><th>Last seen</th>
-      </tr></thead><tbody></tbody></table>
-    </section>
+    <!-- ================= HOME ================= -->
+    <div data-page="home">
+      <section class="tiles" id="tiles"></section>
 
-    <section class="card hidden" id="detail">
-      <div class="ai-head"><h2 id="detail-title">Device</h2><div class="btns"><button type="button" class="ghost" id="dev-rename">Rename…</button><button type="button" class="ghost" id="dev-untrust">Move to Untrusted…</button><button type="button" class="ghost" id="dev-noinet">Block internet…</button><button type="button" class="ghost" id="dev-quarantine">Quarantine…</button><button type="button" id="explain-device">Explain this device</button></div></div>
-      <p class="hint" id="detail-sub"></p>
-      <form id="rename-box" class="rename hidden" autocomplete="off">
-        <input id="rename-name" maxlength="40" aria-label="New name">
-        <input id="rename-pin" type="password" maxlength="64" placeholder="Approval PIN" aria-label="Approval PIN">
-        <button type="submit" class="small">Save name</button>
-        <button type="button" class="small ghost hidden" id="rename-clear">Use its own name</button>
-        <button type="button" class="small ghost" id="rename-cancel">Cancel</button>
-        <span id="rename-msg" class="rule-msg"></span>
-        <div class="hint">Stored with the device's hardware (MAC) address, so it follows the device even when its IP changes. Phones and laptops may use a random "private" Wi-Fi address; turn that off for your home Wi-Fi to keep their names.</div>
-      </form>
+      <section class="card ask">
+        <h2>Ask Dazfire</h2>
+        <p class="hint">Questions about your network, answered by AI from Dazfire's data. The AI can explain and suggest, but it can't change anything.</p>
+        <form id="ask-form" class="ask-row">
+          <input id="ask-input" maxlength="500" autocomplete="off"
+                 placeholder="e.g. Is anything on my network behaving suspiciously today?">
+          <button type="submit" id="ask-btn">Ask</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>Online now</h2><a href="#/devices" class="more">All devices →</a></div>
+        <p class="hint">Devices seen in the last 15 minutes. Click one for details, to rename it, or to block it.</p>
+        <table id="home-active" class="clickable"><thead><tr>
+          <th>Name</th><th>Network</th><th>IP</th><th>Last seen</th>
+        </tr></thead><tbody></tbody></table>
+      </section>
+
+      <section class="card" id="noisy-card">
+        <h2>Noisy alerts</h2>
+        <p class="hint">Alerts firing often for one device. Noisy isn't the same as harmless: an infected device also repeats itself, so read the explanation first. Tuning needs your approval PIN, and it expires after 30 days.</p>
+        <table id="noisy"><thead><tr><th>24h</th><th>Last hour</th><th>Sev</th><th>Signature</th><th>Device</th><th></th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+
+    <!-- ================= DEVICES ================= -->
+    <div data-page="devices" class="hidden">
+      <section class="card">
+        <div class="card-head"><h2 id="dev-title">Devices</h2><a href="#/" class="more">← Home</a></div>
+        <div class="chips" id="dev-views">
+          <a href="#/devices" data-view="seen">Seen <span class="range-label"></span></a>
+          <a href="#/devices/active" data-view="active">Online now</a>
+          <a href="#/devices/new" data-view="new">New <span class="range-label"></span></a>
+          <a href="#/devices/flagged" data-view="flagged">Need a look <span class="range-label"></span></a>
+          <a href="#/devices/all" data-view="all">Every device ever seen</a>
+        </div>
+        <div class="filters">
+          <input id="dev-search" type="search" placeholder="Search name, IP or MAC" autocomplete="off">
+          <select id="dev-net" aria-label="Network">
+            <option value="">All networks</option><option value="lan">Trusted</option>
+            <option value="iot">Untrusted</option><option value="iso">Isolated</option>
+          </select>
+          <span id="dev-count" class="muted"></span>
+        </div>
+        <p class="hint" id="dev-hint"></p>
+        <table id="devices" class="clickable"><thead><tr id="dev-head"></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+
+    <!-- ================= ONE DEVICE ================= -->
+    <div data-page="device" class="hidden">
+      <section class="card" id="detail">
+        <div class="card-head"><a href="#/devices" class="more">← Devices</a></div>
+        <div class="ai-head"><h2 id="detail-title">Device</h2><div class="btns"><button type="button" class="ghost" id="dev-rename">Rename…</button><button type="button" class="ghost" id="dev-untrust">Move to Untrusted…</button><button type="button" class="ghost" id="dev-noinet">Block internet…</button><button type="button" class="ghost" id="dev-quarantine">Quarantine…</button><button type="button" class="ghost hidden" id="dev-forget">Forget…</button><button type="button" id="explain-device">Explain this device</button></div></div>
+        <p class="hint" id="detail-sub"></p>
+        <div class="facts" id="detail-facts"></div>
+        <form id="rename-box" class="rename hidden" autocomplete="off">
+          <input id="rename-name" maxlength="40" aria-label="New name">
+          <input id="rename-pin" type="password" maxlength="64" placeholder="Approval PIN" aria-label="Approval PIN">
+          <button type="submit" class="small">Save name</button>
+          <button type="button" class="small ghost hidden" id="rename-clear">Use its own name</button>
+          <button type="button" class="small ghost" id="rename-cancel">Cancel</button>
+          <span id="rename-msg" class="rule-msg"></span>
+          <div class="hint">Stored with the device's hardware (MAC) address, so it follows the device even when its IP changes. Phones and laptops may use a random "private" Wi-Fi address; turn that off for your home Wi-Fi to keep their names.</div>
+        </form>
+        <form id="forget-box" class="rename hidden" autocomplete="off">
+          <span>Remove this device from the list? Its alerts and history are kept. If it comes back, it shows up as a new device.</span>
+          <input id="forget-pin" type="password" maxlength="64" placeholder="Approval PIN" aria-label="Approval PIN">
+          <button type="submit" class="small">Forget device</button>
+          <button type="button" class="small ghost" id="forget-cancel">Cancel</button>
+          <span id="forget-msg" class="rule-msg"></span>
+        </form>
+        <div class="grid2">
+          <div><h3>Top destinations <span class="range-label"></span></h3><table id="d-dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Flows</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
+          <div><h3>DNS lookups <span class="range-label"></span></h3><table id="d-dns"><thead><tr><th>Query</th><th>Result</th><th>Count</th></tr></thead><tbody></tbody></table></div>
+          <div><h3>Security alerts <span class="range-label"></span></h3><table id="d-alerts"><thead><tr><th>Time</th><th>Signature</th><th>Sev</th></tr></thead><tbody></tbody></table></div>
+          <div><h3>Blocked by firewall <span class="range-label"></span></h3><table id="d-fw"><thead><tr><th>Time</th><th>Rule</th><th>Destination</th><th>Proto</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= SECURITY ALERTS ================= -->
+    <div data-page="alerts" class="hidden">
+      <section class="card">
+        <div class="card-head"><h2>Security alerts <span class="range-label"></span></h2><a href="#/" class="more">← Home</a></div>
+        <p class="hint">Raised by the intrusion detection system (Suricata) when traffic matches a known pattern. Severity 1 is the most serious. Press Explain for a plain-English explanation.</p>
+        <div class="filters">
+          <input id="al-search" type="search" placeholder="Search alert, device or address" autocomplete="off">
+          <select id="al-sev" aria-label="Severity">
+            <option value="">All severities</option><option value="1">Severity 1 only</option><option value="2">Severity 1–2</option>
+          </select>
+          <span id="al-count" class="muted"></span>
+        </div>
+        <table id="alerts"><thead><tr><th>Time</th><th>Sev</th><th>Alert</th><th>From</th><th>To</th><th></th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+
+    <!-- ================= FIREWALL BLOCKS ================= -->
+    <div data-page="blocks" class="hidden">
+      <section class="card">
+        <div class="card-head"><h2>Blocked connections <span class="range-label"></span></h2><a href="#/" class="more">← Home</a></div>
+        <p class="hint">Traffic the firewall stopped: devices reaching places they're not allowed to (for example Untrusted → Trusted), blocked sites, and devices under a rule.</p>
+        <div class="filters">
+          <input id="fw-search" type="search" placeholder="Search device or address" autocomplete="off">
+          <span id="fw-count" class="muted"></span>
+        </div>
+        <table id="fw"><thead><tr><th>Time</th><th>Why</th><th>From</th><th>To</th><th>Proto</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+
+    <!-- ================= ENCRYPTED DNS ================= -->
+    <div data-page="dns" class="hidden">
+      <section class="card">
+        <div class="card-head"><h2>Encrypted DNS <span class="range-label"></span></h2><a href="#/" class="more">← Home</a></div>
+        <p class="hint">Some apps look up websites through their own encrypted DNS server, which would skip Dazfire's protection. On the Untrusted, Guest and Isolated networks Dazfire blocks this; on Trusted it's recorded.</p>
+        <div class="chips" id="dns-views">
+          <a href="#/dns" data-view="doh">Bypass attempts blocked</a>
+          <a href="#/dns/seen" data-view="doh_seen">Seen on Trusted</a>
+        </div>
+        <table id="dohtab"><thead><tr><th>Time</th><th>Device</th><th>Encrypted-DNS server</th><th>Port</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+
+    <!-- ================= PROTECTION ================= -->
+    <div data-page="protection" class="hidden">
+      <section class="card">
+        <div class="card-head"><h2>Protection status</h2><a href="#/" class="more">← Home</a></div>
+        <div class="facts" id="prot-facts"></div>
+      </section>
       <div class="grid2">
-        <div><h3>Top destinations <span class="range-label"></span></h3><table id="d-dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Flows</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
-        <div><h3>DNS lookups <span class="range-label"></span></h3><table id="d-dns"><thead><tr><th>Query</th><th>Result</th><th>Count</th></tr></thead><tbody></tbody></table></div>
-        <div><h3>IDS alerts <span class="range-label"></span></h3><table id="d-alerts"><thead><tr><th>Time</th><th>Signature</th><th>Sev</th></tr></thead><tbody></tbody></table></div>
-        <div><h3>Blocked by firewall <span class="range-label"></span></h3><table id="d-fw"><thead><tr><th>Time</th><th>Rule</th><th>Destination</th><th>Proto</th></tr></thead><tbody></tbody></table></div>
+        <section class="card">
+          <h2>Top DNS lookups <span class="range-label"></span></h2>
+          <table id="dns"><thead><tr><th>Name</th><th>Count</th><th>Not found</th><th>Devices</th></tr></thead><tbody></tbody></table>
+        </section>
+        <section class="card">
+          <h2>Top internet destinations <span class="range-label"></span></h2>
+          <table id="dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Devices</th><th>Bytes</th></tr></thead><tbody></tbody></table>
+        </section>
       </div>
-    </section>
+    </div>
 
-    <section class="card" id="noisy-card">
-      <h2>Noisy alerts</h2>
-      <p class="hint">Alerts firing often for one device. Noisy isn't the same as harmless: an infected device also repeats itself, so read the explanation first. Tuning needs your approval PIN, and it expires after 30 days.</p>
-      <table id="noisy"><thead><tr><th>24h</th><th>Last hour</th><th>Sev</th><th>Signature</th><th>Device</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <div class="grid2">
-      <section class="card">
-        <h2>IDS alerts (Suricata) <span class="range-label"></span></h2>
-        <table id="alerts"><thead><tr><th>Time</th><th>Sev</th><th>Signature</th><th>Source</th><th>Destination</th><th></th></tr></thead><tbody></tbody></table>
-      </section>
-      <section class="card">
-        <h2>Firewall blocks <span class="range-label"></span></h2>
-        <table id="fw"><thead><tr><th>Time</th><th>Rule</th><th>From</th><th>To</th><th>Proto</th></tr></thead><tbody></tbody></table>
-      </section>
-      <section class="card">
-        <h2>Top DNS lookups <span class="range-label"></span></h2>
-        <table id="dns"><thead><tr><th>Query</th><th>Count</th><th>NXDOMAIN</th><th>Clients</th></tr></thead><tbody></tbody></table>
-      </section>
-      <section class="card">
-        <h2>Top internet destinations <span class="range-label"></span></h2>
-        <table id="dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Devices</th><th>Bytes</th></tr></thead><tbody></tbody></table>
+    <!-- ================= RULES ================= -->
+    <div data-page="rules" class="hidden">
+      <section class="card" id="rules">
+        <div class="card-head"><h2>Firewall rules</h2><a href="#/" class="more">← Home</a></div>
+        <p class="hint">Tell Dazfire what to block. The AI drafts proposals, Dazfire checks them, and nothing changes until you approve with your PIN. Dazfire can only add restrictions; removing one also needs your PIN.</p>
+        <form id="rule-form" class="ask-row">
+          <input id="rule-input" maxlength="500" autocomplete="off"
+                 placeholder="e.g. Block internet for the kids' tablet every night from 21:00 to 07:00">
+          <button type="submit" id="rule-btn">Propose</button>
+        </form>
+        <div id="rule-ai"></div>
+        <div id="pin-status"></div>
+        <h3>Waiting for your approval</h3>
+        <div id="rules-pending"></div>
+        <h3>Active rules</h3>
+        <div id="rules-active"></div>
+        <details class="history"><summary>History</summary><div id="rules-history"></div></details>
       </section>
     </div>
   </main>

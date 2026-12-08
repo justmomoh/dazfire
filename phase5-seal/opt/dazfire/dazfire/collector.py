@@ -130,7 +130,10 @@ class Collector:
             mtime = None
         if mtime != getattr(self, "_names_mtime", "unset"):
             self._names = N.read_file(path) if mtime is not None else {}
+            self._forget = N.read_forget(path) if mtime is not None else {}
             self._names_mtime = mtime
+        for mac, ts in self._forget.items():   # Forget device: only if not seen since
+            self.conn.execute("DELETE FROM devices WHERE mac=? AND last_seen <= ?", (mac, ts))
         names = self._names
         for mac, cur in self.conn.execute("SELECT mac, name FROM devices").fetchall():
             want = names.get(mac)
@@ -174,6 +177,8 @@ class Collector:
         seg = self._segment(mac, ip) if ip else None
         if not mac or (ip and not seg) or mac in self.cfg.router_macs:
             return
+        if ts <= getattr(self, "_forget", {}).get(mac, 0):
+            return  # forgotten by the owner, and this is old news about it (e.g. a stale lease)
         if not ip and not self.conn.execute("SELECT 1 FROM devices WHERE mac=?", (mac,)).fetchone():
             return  # nothing known about it and no address: not worth a record
         self.conn.execute(

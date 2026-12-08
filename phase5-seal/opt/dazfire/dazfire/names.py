@@ -38,6 +38,22 @@ def validate(name):
     return s
 
 
+def read_forget(path):
+    """{mac: ts}: device records to drop if not seen since ts (0.11.1 Forget device)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    if isinstance(data, dict) and isinstance(data.get("forget"), dict):
+        for mac, ts in list(data["forget"].items())[:10000]:
+            if isinstance(mac, str) and re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) \
+                    and isinstance(ts, (int, float)):
+                out[mac] = float(ts)
+    return out
+
+
 def read_file(path):
     """{mac: name} from the file the enforcer writes; {} if missing or unreadable."""
     try:

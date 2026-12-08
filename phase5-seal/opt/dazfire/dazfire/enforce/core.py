@@ -98,6 +98,11 @@ class Enforcer:
                 self.store.c.commit()
                 raise Refused(msg, 403)
             old = self.store.names().get(mac, "")
+            if new:
+                for other, n in self.store.names().items():
+                    if other != mac and n.casefold() == new.casefold():
+                        raise Refused(f'Another device ({other}) is already called "{n}". Pick a different '
+                                      "name, so rules and Ask Dazfire always know which device you mean.", 409)
             self.store.set_name(mac, new)
             self.store.event(None, "device_renamed",
                              f'{mac}: "{old or row[0] or "(none)"}" -> "{new or "(its own name)"}"')
@@ -108,16 +113,51 @@ class Enforcer:
                 log.error("names file: %s", e)
             return {"mac": mac, "name": new}
 
+    FORGET_MIN_OFFLINE = 3600   # seconds; an online device would just reappear
+
+    def forget(self, mac, pin):
+        """Drop an old device from the list (0.11.1). Its alerts, blocks and history stay;
+        if it comes back it appears as a new device. Needs the PIN."""
+        if not isinstance(mac, str) or not R.MAC_RE.match(mac.lower()):
+            raise Refused("not a valid MAC address")
+        mac = mac.lower()
+        with self.lock:
+            with closing(db.connect_ro(self.cfg.db)) as c:
+                row = c.execute("SELECT last_seen FROM devices WHERE mac=?", (mac,)).fetchone()
+            if not row:
+                raise Refused(f"no known device with MAC {mac}", 404)
+            if (row[0] or 0) > time.time() - self.FORGET_MIN_OFFLINE:
+                raise Refused("This device was seen in the last hour, so it would simply reappear. "
+                              "Forget is for devices that are gone.", 409)
+            for r in self._rows("pending", "active"):
+                if (r["params"].get("device") or {}).get("mac") == mac:
+                    raise Refused(f"Rule #{r['id']} applies to this device. Remove that rule first.", 409)
+            ok, msg = self.pin.verify(pin)
+            if not ok:
+                self.store.event(None, "forget_refused", f"{mac}: {msg}")
+                self.store.c.commit()
+                raise Refused(msg, 403)
+            self.store.add_forget(mac, time.time())
+            self.store.set_name(mac, "")
+            self.store.event(None, "device_forgotten", mac)
+            self.store.c.commit()
+            try:
+                self._write_names()
+            except OSError as e:
+                log.error("names file: %s", e)
+            return {"mac": mac, "forgotten": True}
+
     def _write_names(self):
         path = getattr(self.cfg, "enf_names_file", "")
         if not path:
             return
-        data = dict(sorted(self.store.names().items()))
+        data = {"names": dict(sorted(self.store.names().items())),
+                "forget": dict(sorted(self.store.forgets().items()))}
         if data == self._names_written and os.path.exists(path):
             return
         fd, tmp = tempfile.mkstemp(prefix=".names-", dir=os.path.dirname(path))
         with os.fdopen(fd, "w") as f:
-            json.dump({"names": data}, f)
+            json.dump(data, f)
         os.chmod(tmp, 0o640)
         os.replace(tmp, path)
         self._names_written = data

@@ -300,3 +300,15 @@ When a device left, its IP went back to DHCP. The next device to get that addres
 ### Tests
 
 118 unit tests, including the IP hand-over case from the real box, names following a MAC across IP changes, PIN refusal, and name validation (no markup, no control characters, 40 characters at most).
+
+### 0.11.1: a simpler dashboard
+
+- **One page per topic.** A tab bar at the top: Home, Devices, Security alerts, Blocked, Encrypted DNS, Protection, Rules. Each page has a ← Home link, and the browser's Back button works.
+- **A short home page:** tiles you can click, Ask Dazfire, the devices **online now**, and Noisy alerts. Tile names are plain English, with the technical name underneath ("Apps that tried to skip Dazfire's DNS", *encrypted-DNS bypass blocked*). The tiles follow the time range at the top.
+- **Devices page** with views: *Seen*, *Online now*, *New* (with the time each joined), *Need a look* (odd self-chosen names, serious alerts or blocked traffic, with the reasons), and *Every device ever seen*. Search by name, IP or MAC; filter by network.
+- **Each device has its own page:** network, IP, MAC, status, first and last seen, data used, plus its destinations, DNS lookups, alerts and blocks. Rename, block, quarantine and Explain are all there.
+- **Forget device** (PIN): removes a device that's been gone at least an hour from the list. Its alerts and history stay; if it returns it shows up as new. Refused while a rule still applies to it.
+- **No duplicate names:** renaming a device to a name another device already has is refused, so "block the TV" always means one device.
+- **Rules have their own page,** with a badge on the tab when something is waiting for approval. Proposing a block from a device page takes you there.
+- Firewall block reasons are in plain English ("Not allowed between networks", "Internet blocked (your rule)"). Connections, DNS lookups and the top-destination tables moved to the Protection page.
+- Tests: 134 unit tests.

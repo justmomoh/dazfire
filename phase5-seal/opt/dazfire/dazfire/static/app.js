@@ -1,8 +1,10 @@
 // Dazfire dashboard. All data is rendered with textContent (never innerHTML),
 // because hostnames, DNS names and similar fields are attacker-controlled.
+// 0.11.1: one page per topic (#/devices, #/alerts, ...), a short home page.
 "use strict";
 
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 function el(tag, text, cls) {
   const e = document.createElement(tag);
@@ -10,6 +12,7 @@ function el(tag, text, cls) {
   if (cls) e.className = cls;
   return e;
 }
+function link(text, href, cls) { const a = el("a", text, cls); a.href = href; return a; }
 
 function fmtBytes(n) {
   n = Number(n) || 0;
@@ -27,12 +30,9 @@ function ago(ts) {
   if (s < 86400) return Math.floor(s / 3600) + "h ago";
   return Math.floor(s / 86400) + "d ago";
 }
+function clock(ts) { return ts ? new Date(ts * 1000).toLocaleString() : "—"; }
 
-function clock(ts) {
-  return ts ? new Date(ts * 1000).toLocaleString() : "—";
-}
-
-// ---------------- time range (0.8.1) ----------------
+// ---------------- time range ----------------
 // Filters what is shown, never deletes. Remembered in this browser only.
 const RANGE_NAMES = { 1: "last hour", 24: "last 24 hours", 168: "last 7 days", 720: "last 30 days" };
 function rangeH() {
@@ -46,6 +46,19 @@ async function api(path) {
   if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
   if (!r.ok) throw new Error(path + " " + r.status);
   return r.json();
+}
+
+async function post(path, payload) {
+  const r = await fetch(path, {
+    method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-Dazfire-Request": "1" },
+    body: JSON.stringify(payload),
+  });
+  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
+  let data = {};
+  try { data = await r.json(); } catch (e) { /* non-JSON */ }
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
 }
 
 // rows: array of arrays of cells; a cell is a string/number or a DOM node
@@ -71,20 +84,18 @@ function fill(tableSel, rows, emptyText) {
     return tr;
   });
 }
+function head(sel, names) { $(sel).replaceChildren(...names.map((n) => el("th", n))); }
 
 const ZONE_NAMES = { lan: "Trusted", iot: "Untrusted", iso: "Isolated" };
 function segBadge(seg) { return el("span", ZONE_NAMES[seg] || seg || "?", "seg " + (seg || "")); }
 
 function hostCell(name, flags) {
   const span = el("span");
-  span.append(el("span", name || "(no hostname)"));
-  for (const f of (flags || "").split(",").filter(Boolean)) {
-    span.append(el("span", f.replace(/_/g, " "), "flag"));
-  }
+  span.append(el("span", name || "(no name)"));
+  for (const f of (flags || "").split(",").filter(Boolean)) span.append(el("span", f.replace(/_/g, " "), "flag"));
   return span;
 }
-
-// 0.11: the owner's name for a device wins; the device's own hostname stays visible
+// The owner's name for a device wins; the device's own hostname stays visible
 // underneath, because it can change (and can't be trusted).
 function devName(d) { return (d && (d.name || d.hostname)) || "(no name)"; }
 function nameCell(d) {
@@ -98,10 +109,58 @@ function nameCell(d) {
   return span;
 }
 function ipText(ip) { return ip || "—"; }
-
 function sevCell(s) { return el("span", s ?? "—", "sev" + (s || 3)); }
 function mono(t) { return el("span", t, "mono"); }
+function statusCell(d) {
+  return d.online ? el("span", "online", "dot on") : el("span", "seen " + ago(d.last_seen), "dot");
+}
+function goDevice(mac) { location.hash = "#/device/" + encodeURIComponent(mac); }
 
+// Firewall log tags in plain English
+const FW_WHY = {
+  "dz-block": "Blocked address (your rule)", "dz-quar": "Quarantined device (your rule)",
+  "dz-noinet": "Internet blocked (your rule)", "dz-fwd-drop": "Not allowed between networks",
+  "dz-in-drop": "Tried to reach Dazfire itself", "dz-doh": "Encrypted DNS blocked", "dz-dot": "Encrypted DNS blocked",
+  "dz-doh-seen": "Encrypted DNS (allowed)", "dz-dot-seen": "Encrypted DNS (allowed)",
+};
+function fwWhy(p) { const s = el("span", FW_WHY[p] || p); s.title = p; return s; }
+function fwFrom(f) {
+  const s = el("span");
+  if (f.name || f.hostname) s.append(el("span", (f.name || f.hostname) + " "));
+  s.append(mono(f.src_ip || "?"));
+  return s;
+}
+
+// ---------------- pages and navigation ----------------
+let route = { page: "home", arg: "" };
+
+function parseHash() {
+  const parts = (location.hash || "#/").replace(/^#\/?/, "").split("/");
+  const page = parts[0] || "home";
+  const known = ["home", "devices", "device", "alerts", "blocks", "dns", "protection", "rules"];
+  return known.includes(page) ? { page, arg: decodeURIComponent(parts[1] || "") } : { page: "home", arg: "" };
+}
+
+function showPage() {
+  const before = route.page + "/" + route.arg;
+  route = parseHash();
+  if (before !== route.page + "/" + route.arg) {   // a new list starts unfiltered
+    for (const id of ["#dev-search", "#al-search", "#fw-search"]) $(id).value = "";
+  }
+  for (const p of $$("[data-page]")) p.classList.toggle("hidden", p.dataset.page !== route.page);
+  const navKey = route.page === "device" ? "devices" : route.page;
+  for (const a of $$("[data-nav]")) a.classList.toggle("active", a.dataset.nav === navKey);
+  closeRename(); closeForget();
+  window.scrollTo(0, 0);
+  refresh();
+}
+window.addEventListener("hashchange", showPage);
+
+function setRangeLabels() {
+  for (const s of $$(".range-label")) s.textContent = "(" + RANGE_NAMES[rangeH()] + ")";
+}
+
+// ---------------- home ----------------
 function sepText(p) {
   if (!p) return "—";
   const parts = [];
@@ -112,141 +171,329 @@ function sepText(p) {
   return parts.join(" · ");
 }
 
-async function loadTiles() {
-  const s = await api("/api/summary");
-  if (s.version) $("#version").textContent = "v" + s.version + " · home firewall";
+let lastSummary = null, lastRules = null;
+
+function tile(label, value, href, cls, sub) {
+  const t = link("", href, "tile " + (cls || ""));
+  const long = String(value).length > 14;          // sentences, not numbers: smaller type
+  t.append(el("div", value, "v" + (long ? " long" : "")), el("div", label, "l"));
+  if (sub) t.append(el("div", sub, "s"));
+  return t;
+}
+
+async function loadHome() {
+  const [s, active] = await Promise.all([api(withRange("/api/summary")), api("/api/devices?active=1")]);
+  lastSummary = s;
+  const r = lastRules;
+  const ruleText = r ? (r.active.length + " active" + (r.pending.length ? " · " + r.pending.length + " waiting" : "")) : "—";
   const tiles = [
-    ["Devices", s.devices], ["Active (15 min)", s.devices_active], ["New (24h)", s.devices_new_24h],
-    ["Flagged hostnames", s.devices_flagged, s.devices_flagged ? "warn" : ""],
-    ["IDS alerts (24h)", s.alerts_24h, s.alerts_24h ? "alert" : ""],
-    ["Firewall blocks (24h)", s.fw_drops_24h, s.fw_drops_24h ? "warn" : ""],
-    ["Encrypted-DNS bypass blocked (24h)", s.doh_blocked_24h, s.doh_blocked_24h ? "warn" : ""],
-    ["Encrypted DNS seen on LAN (24h)", s.doh_seen_24h],
-    ["DoH protection", s.doh && s.doh.installed
-      ? s.doh.ips + " IPs · " + s.doh.domains + " names" + (s.doh.errors ? " (update errors)" : "")
-      : "not set up", s.doh && s.doh.installed && !s.doh.errors ? "" : "warn"],
-    ["Network separation", sepText(s.separation), s.separation && s.separation.untrusted_network ? "" : "warn"],
-    ["Connections (24h)", s.flows_24h], ["DNS lookups (24h)", s.dns_24h], ["NXDOMAIN (24h)", s.dns_nx_24h],
+    tile("Devices", s.devices_seen, "#/devices", "", s.devices + " ever seen"),
+    tile("Online now", s.devices_active, "#/devices/active"),
+    tile("New devices", s.devices_new_24h, "#/devices/new", s.devices_new_24h ? "warn" : ""),
+    tile("Need a look", s.devices_flagged, "#/devices/flagged", s.devices_flagged ? "warn" : "",
+      "odd names, alerts or blocks"),
+    tile("Security alerts", s.alerts_24h, "#/alerts", s.alerts_24h ? "alert" : "", "intrusion detection (IDS)"),
+    tile("Blocked connections", s.fw_drops_24h, "#/blocks", s.fw_drops_24h ? "warn" : "", "firewall"),
+    tile("Apps that tried to skip Dazfire's DNS", s.doh_blocked_24h, "#/dns", s.doh_blocked_24h ? "warn" : "",
+      "encrypted-DNS bypass blocked"),
+    tile("Encrypted DNS on Trusted", s.doh_seen_24h, "#/dns/seen", "", "allowed, recorded"),
+    tile("DNS protection", s.doh && s.doh.installed
+      ? s.doh.ips + " servers · " + s.doh.domains + " names" + (s.doh.errors ? " (update errors)" : "")
+      : "not set up", "#/protection", s.doh && s.doh.installed && !s.doh.errors ? "" : "warn", "encrypted-DNS blocklist"),
+    tile("Network separation", sepText(s.separation), "#/protection",
+      s.separation && s.separation.untrusted_network ? "" : "warn"),
+    tile("Rules", ruleText, "#/rules", r && r.pending.length ? "warn" : ""),
   ];
   try {
     const u = await api("/api/ai/usage");
-    tiles.push(["AI spend today (" + u.provider + ")", "$" + Number(u.cost_today_usd).toFixed(3) +
-      " / $" + Number(u.daily_budget_usd).toFixed(2)]);
-  } catch (e) { tiles.push(["AI", "offline"]); }
-  $("#tiles").replaceChildren(...tiles.map(([l, v, cls]) => {
-    const t = el("div", null, "tile " + (cls || ""));
-    const long = String(v).length > 14;          // sentences, not numbers: smaller type
-    t.append(el("div", v, "v" + (long ? " long" : "")), el("div", l, "l"));
-    return t;
-  }));
+    tiles.push(tile("AI spend today", "$" + Number(u.cost_today_usd).toFixed(3) + " / $" +
+      Number(u.daily_budget_usd).toFixed(2), "#/", "", u.provider));
+  } catch (e) { tiles.push(tile("AI", "offline", "#/")); }
+  $("#tiles").replaceChildren(...tiles);
+  const trs = fill("#home-active", active.devices.map((d) => [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), ago(d.last_seen)]),
+    "Nothing seen in the last 15 minutes.");
+  trs.forEach((tr, i) => tr.addEventListener("click", () => goDevice(active.devices[i].mac)));
 }
+
+// ---------------- devices ----------------
+const DEV_VIEWS = {
+  seen: { title: "Devices", hint: () => "Devices seen in the " + RANGE_NAMES[rangeH()] + "." },
+  active: { title: "Online now", hint: () => "Seen in the last 15 minutes." },
+  new: { title: "New devices", hint: () => "First seen in the " + RANGE_NAMES[rangeH()] + ", newest first." },
+  flagged: { title: "Need a look", hint: () => "Devices with an odd self-chosen name, serious security alerts, or blocked traffic in the " + RANGE_NAMES[rangeH()] + "." },
+  all: { title: "Every device ever seen", hint: () => "Including devices that left long ago. Open an old one and press Forget to remove it from this list." },
+};
+let devRows = [];
 
 async function loadDevices() {
-  const all = $("#dev-all").checked;
-  const res = await api(all ? "/api/devices?all=1" : withRange("/api/devices"));
-  const devs = res.devices;
-  const trs = fill("#devices", devs.map((d) => [
-    segBadge(d.segment), mono(ipText(d.ip)), nameCell(d), mono(d.mac),
-    d.flows, fmtBytes(d.bytes_out), fmtBytes(d.bytes_in), ago(d.first_seen), ago(d.last_seen),
-  ]), all || !res.total ? "No devices yet: they appear after their first DHCP lease or connection."
-                        : "No devices seen in the " + RANGE_NAMES[rangeH()] + ".");
-  const hourAgo = Date.now() / 1000 - 3600;
-  trs.forEach((tr, i) => {
-    tr.addEventListener("click", () => showDevice(devs[i].mac));
-    if (devs[i].last_seen < hourAgo) { tr.classList.add("stale"); tr.title = "Not seen in the last hour"; }
-  });
-  $("#dev-count").textContent = all ? devs.length + " devices ever seen"
-    : devs.length + " of " + res.total + " seen in the " + RANGE_NAMES[rangeH()];
+  const view = DEV_VIEWS[route.arg] ? route.arg : "seen";
+  for (const a of $$("#dev-views a")) a.classList.toggle("active", a.dataset.view === view);
+  $("#dev-title").textContent = DEV_VIEWS[view].title;
+  $("#dev-hint").textContent = DEV_VIEWS[view].hint();
+  let res;
+  if (view === "flagged") res = await api(withRange("/api/devices/flagged"));
+  else if (view === "all") res = await api("/api/devices?all=1");
+  else if (view === "active") res = await api("/api/devices?active=1");
+  else if (view === "new") res = await api(withRange("/api/devices?new=1"));
+  else res = await api(withRange("/api/devices"));
+  devRows = res.devices.map((d) => Object.assign(d, { _view: view }));
+  renderDevices();
 }
 
+function renderDevices() {
+  const q = $("#dev-search").value.trim().toLowerCase();
+  const net = $("#dev-net").value;
+  const rows = devRows.filter((d) => (!net || d.segment === net) &&
+    (!q || [d.name, d.hostname, d.ip, d.mac].some((v) => (v || "").toLowerCase().includes(q))));
+  const view = devRows.length ? devRows[0]._view : (DEV_VIEWS[route.arg] ? route.arg : "seen");
+  let trs;
+  if (view === "flagged") {
+    head("#dev-head", ["Name", "Network", "IP", "Why", "Status"]);
+    trs = fill("#devices", rows.map((d) => {
+      const ul = el("ul", null, "reasons");
+      d.reasons.forEach((r) => ul.append(el("li", r)));
+      return [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), ul, statusCell(d)];
+    }), "Nothing needs a look in the " + RANGE_NAMES[rangeH()] + ".");
+  } else if (view === "new") {
+    head("#dev-head", ["Name", "Network", "IP", "MAC", "Joined", "Status"]);
+    trs = fill("#devices", rows.map((d) => [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), mono(d.mac),
+      clock(d.first_seen), statusCell(d)]), "No new devices in the " + RANGE_NAMES[rangeH()] + ".");
+  } else {
+    head("#dev-head", ["Name", "Network", "IP", "MAC", "Status", "First seen", "Used"]);
+    trs = fill("#devices", rows.map((d) => [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), mono(d.mac),
+      statusCell(d), ago(d.first_seen), fmtBytes((d.bytes_in || 0) + (d.bytes_out || 0))]),
+      view === "active" ? "Nothing seen in the last 15 minutes." : "No devices here yet.");
+  }
+  trs.forEach((tr, i) => {
+    tr.addEventListener("click", () => goDevice(rows[i].mac));
+    if (!rows[i].online) tr.classList.add("stale");
+  });
+  $("#dev-count").textContent = rows.length + (rows.length === 1 ? " device" : " devices") +
+    (rows.length !== devRows.length ? " (of " + devRows.length + ")" : "");
+}
+$("#dev-search").addEventListener("input", renderDevices);
+$("#dev-net").addEventListener("change", renderDevices);
+
+// ---------------- one device ----------------
 let currentDevice = null;
 
-async function showDevice(mac) {
-  const d = await api(withRange("/api/device?mac=" + encodeURIComponent(mac)));
-  currentDevice = d.device;
-  $("#dev-untrust").classList.toggle("hidden", d.device.segment !== "lan");
-  $("#detail").classList.remove("hidden");
-  $("#detail-title").textContent = devName(d.device) + " · " + ipText(d.device.ip) + " · " + d.device.mac;
-  $("#detail-sub").textContent = d.device.name
-    ? "Your name for it. The device calls itself: " + (d.device.hostname || "(nothing)")
+function fact(label, value) {
+  const d = el("div", null, "fact");
+  d.append(el("div", label, "fl"));
+  if (value instanceof Node) d.append(value); else d.append(el("div", value ?? "—", "fv"));
+  return d;
+}
+
+async function loadDevice() {
+  const mac = route.arg;
+  let d;
+  try {
+    d = await api(withRange("/api/device?mac=" + encodeURIComponent(mac)));
+  } catch (e) {
+    $("#detail-title").textContent = "Device not found";
+    $("#detail-sub").textContent = "It may have been forgotten. Go back to the device list.";
+    $("#detail-facts").replaceChildren();
+    currentDevice = null;
+    return;
+  }
+  const dev = d.device;
+  dev.online = (dev.last_seen || 0) > Date.now() / 1000 - 900;
+  currentDevice = dev;
+  $("#dev-untrust").classList.toggle("hidden", dev.segment !== "lan");
+  $("#dev-forget").classList.toggle("hidden", (dev.last_seen || 0) > Date.now() / 1000 - 3600);
+  $("#detail-title").textContent = devName(dev);
+  $("#detail-sub").textContent = dev.name
+    ? "Your name for it. The device calls itself: " + (dev.hostname || "(nothing)")
     : "Name chosen by the device itself. Give it your own with Rename.";
-  closeRename();
+  $("#detail-facts").replaceChildren(
+    fact("Network", segBadge(dev.segment)), fact("IP", ipText(dev.ip)), fact("MAC", dev.mac),
+    fact("Status", statusCell(dev)), fact("First seen", clock(dev.first_seen)), fact("Last seen", clock(dev.last_seen)),
+    fact("Sent / received", fmtBytes(dev.bytes_out) + " / " + fmtBytes(dev.bytes_in)));
   fill("#d-dest", d.top_destinations.map((r) => [mono(r.dst_ip), r.dst_port, r.service || r.proto, r.flows, fmtBytes(r.bytes)]));
   fill("#d-dns", d.dns.map((r) => [mono(r.query), r.rcode, r.n]));
   fill("#d-alerts", d.alerts.map((r) => [clock(r.ts), r.signature, sevCell(r.severity)]), "No alerts");
-  fill("#d-fw", d.fw_drops.map((r) => [clock(r.ts), r.prefix, mono(r.dst_ip + (r.dst_port ? ":" + r.dst_port : "")), r.proto]), "No blocks");
-  $("#detail").scrollIntoView({ behavior: "smooth", block: "start" });
+  fill("#d-fw", d.fw_drops.map((r) => [clock(r.ts), fwWhy(r.prefix), mono(r.dst_ip + (r.dst_port ? ":" + r.dst_port : "")), r.proto]), "No blocks");
 }
 
-async function loadTables() {
-  const [alerts, fw, dns, dest] = await Promise.all([
-    api(withRange("/api/alerts?limit=50")), api(withRange("/api/fw?limit=50")),
-    api(withRange("/api/dns/top")), api(withRange("/api/destinations")),
-  ]);
-  fill("#alerts", alerts.map((a) => {
+// Rename (0.11)
+function closeRename() { $("#rename-box").classList.add("hidden"); $("#rename-msg").textContent = ""; }
+$("#dev-rename").addEventListener("click", () => {
+  if (!currentDevice) return;
+  closeForget();
+  $("#rename-name").value = currentDevice.name || "";
+  $("#rename-name").placeholder = currentDevice.hostname || "e.g. Living room TV";
+  $("#rename-pin").value = "";
+  $("#rename-clear").classList.toggle("hidden", !currentDevice.name);
+  $("#rename-box").classList.remove("hidden");
+  $("#rename-name").focus();
+});
+$("#rename-cancel").addEventListener("click", closeRename);
+async function saveName(name) {
+  const msg = $("#rename-msg");
+  msg.className = "rule-msg"; msg.textContent = "Saving…";
+  try {
+    await post("/api/devices/name", { mac: currentDevice.mac, name, pin: $("#rename-pin").value });
+    msg.textContent = "Saved. It shows everywhere within a few seconds.";
+    $("#rename-pin").value = "";
+    setTimeout(() => { if (route.page === "device") loadDevice(); }, 3000);
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+  }
+}
+$("#rename-box").addEventListener("submit", (ev) => { ev.preventDefault(); saveName($("#rename-name").value.trim()); });
+$("#rename-clear").addEventListener("click", () => saveName(""));
+
+// Forget (0.11.1)
+function closeForget() { $("#forget-box").classList.add("hidden"); $("#forget-msg").textContent = ""; }
+$("#dev-forget").addEventListener("click", () => {
+  closeRename();
+  $("#forget-pin").value = "";
+  $("#forget-box").classList.remove("hidden");
+  $("#forget-pin").focus();
+});
+$("#forget-cancel").addEventListener("click", closeForget);
+$("#forget-box").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = $("#forget-msg");
+  msg.className = "rule-msg"; msg.textContent = "Working…";
+  try {
+    await post("/api/devices/forget", { mac: currentDevice.mac, pin: $("#forget-pin").value });
+    msg.textContent = "Forgotten. It leaves the list within a few seconds.";
+    setTimeout(() => { location.hash = "#/devices/all"; }, 2500);
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+  }
+});
+
+async function manualRule(type) {
+  if (!currentDevice) return;
+  location.hash = "#/rules";
+  try {
+    await post("/api/rules/manual", { type, mac: currentDevice.mac });
+    await loadRules();
+  } catch (e) {
+    $("#rule-ai").replaceChildren(el("div", "Could not propose: " + e.message, "ai-warn"));
+  }
+}
+$("#dev-noinet").addEventListener("click", () => manualRule("block_device_internet"));
+$("#dev-quarantine").addEventListener("click", () => manualRule("quarantine_device"));
+$("#dev-untrust").addEventListener("click", () => manualRule("untrust_device"));
+$("#explain-device").addEventListener("click", (ev) => {
+  if (currentDevice) aiRun("/api/ai/explain-device", { mac: currentDevice.mac }, "Device: " + devName(currentDevice), ev.currentTarget);
+});
+
+// ---------------- security alerts ----------------
+let alertRows = [];
+async function loadAlerts() {
+  alertRows = await api(withRange("/api/alerts?limit=500"));
+  renderAlerts();
+}
+function renderAlerts() {
+  const q = $("#al-search").value.trim().toLowerCase();
+  const sev = parseInt($("#al-sev").value, 10);
+  const rows = alertRows.filter((a) => (!sev || (a.severity && a.severity <= sev)) &&
+    (!q || [a.signature, a.src_ip, a.dst_ip, a.category].some((v) => (v || "").toLowerCase().includes(q))));
+  fill("#alerts", rows.map((a) => {
     const b = el("button", "Explain", "small");
     b.addEventListener("click", () => aiRun("/api/ai/explain-alert", { id: a.id }, "Alert: " + a.signature, b));
     return [clock(a.ts), sevCell(a.severity), a.signature,
       mono(a.src_ip + (a.src_port ? ":" + a.src_port : "")), mono(a.dst_ip + (a.dst_port ? ":" + a.dst_port : "")), b];
-  }), "No alerts");
-  fill("#fw", fw.map((f) => [clock(f.ts), f.prefix,
-    mono(((f.name || f.hostname) ? (f.name || f.hostname) + " " : "") + f.src_ip), mono(f.dst_ip + (f.dst_port ? ":" + f.dst_port : "")), f.proto]), "No blocks");
+  }), "No security alerts in the " + RANGE_NAMES[rangeH()] + ".");
+  $("#al-count").textContent = rows.length + " shown" + (alertRows.length >= 500 ? " (newest 500)" : "");
+}
+$("#al-search").addEventListener("input", renderAlerts);
+$("#al-sev").addEventListener("change", renderAlerts);
+
+// ---------------- firewall blocks ----------------
+let fwRows = [];
+async function loadBlocks() {
+  fwRows = await api(withRange("/api/fw?kind=other&limit=500"));
+  renderBlocks();
+}
+function renderBlocks() {
+  const q = $("#fw-search").value.trim().toLowerCase();
+  const rows = fwRows.filter((f) => !q || [f.name, f.hostname, f.src_ip, f.dst_ip, f.mac].some((v) => (v || "").toLowerCase().includes(q)));
+  fill("#fw", rows.map((f) => [clock(f.ts), fwWhy(f.prefix), fwFrom(f), mono((f.dst_ip || "?") + (f.dst_port ? ":" + f.dst_port : "")), f.proto]),
+    "Nothing blocked in the " + RANGE_NAMES[rangeH()] + ".");
+  $("#fw-count").textContent = rows.length + " shown" + (fwRows.length >= 500 ? " (newest 500)" : "");
+}
+$("#fw-search").addEventListener("input", renderBlocks);
+
+// ---------------- encrypted DNS ----------------
+async function loadDns() {
+  const view = route.arg === "seen" ? "doh_seen" : "doh";
+  for (const a of $$("#dns-views a")) a.classList.toggle("active", a.dataset.view === view);
+  const rows = await api(withRange("/api/fw?kind=" + view + "&limit=500"));
+  fill("#dohtab", rows.map((f) => [clock(f.ts), fwFrom(f), mono(f.dst_ip), f.dst_port]),
+    view === "doh" ? "No bypass attempts in the " + RANGE_NAMES[rangeH()] + "."
+                   : "No encrypted DNS seen on Trusted in the " + RANGE_NAMES[rangeH()] + ".");
+}
+
+// ---------------- protection ----------------
+async function loadProtection() {
+  const [s, dns, dest] = await Promise.all([api(withRange("/api/summary")),
+    api(withRange("/api/dns/top")), api(withRange("/api/destinations"))]);
+  const doh = s.doh || {};
+  const sep = s.separation || {};
+  $("#prot-facts").replaceChildren(
+    fact("Encrypted-DNS blocklist", doh.installed ? (doh.ips + " servers · " + doh.domains + " names") : "not set up"),
+    fact("Blocklist last updated", doh.last_run ? clock(doh.last_run) + (doh.errors ? " (with errors)" : "") : "—"),
+    fact("Trusted network policy", doh.lan_policy === "block" ? "encrypted DNS blocked" : "encrypted DNS recorded, not blocked"),
+    fact("Trusted devices", sep.trusted ?? "—"),
+    fact("On Untrusted Wi-Fi", sep.untrusted_network ?? "—"),
+    fact("In the Untrusted group", sep.untrusted_group ?? "—"),
+    fact("Isolated port", sep.isolated ?? "—"),
+    fact("Connections", s.flows_24h), fact("DNS lookups", s.dns_24h), fact("Lookups not found", s.dns_nx_24h));
   fill("#dns", dns.map((q) => [mono(q.query), q.n, q.nx || 0, q.clients]));
   fill("#dest", dest.map((r) => [mono(r.dst_ip), r.dst_port, r.service || r.proto, r.devices, fmtBytes(r.bytes)]));
 }
 
-function setRangeLabels() {
-  for (const s of document.querySelectorAll(".range-label")) s.textContent = "(" + RANGE_NAMES[rangeH()] + ")";
+// ---------------- refresh ----------------
+const LOADERS = { home: loadHome, devices: loadDevices, device: loadDevice, alerts: loadAlerts,
+  blocks: loadBlocks, dns: loadDns, protection: loadProtection, rules: () => Promise.resolve() };
+
+async function refresh() {
+  try {
+    await loadRules().catch(rulesDown);       // badge on the Rules tab, tile on Home
+    const jobs = [LOADERS[route.page]()];
+    if (route.page === "home") jobs.push(loadNoisy().catch(() => {}));
+    await Promise.all(jobs);
+    if (!$("#version").dataset.set && !lastSummary) lastSummary = await api(withRange("/api/summary"));
+    if (!$("#version").dataset.set && lastSummary && lastSummary.version) {
+      $("#version").textContent = "v" + lastSummary.version + " · home firewall";
+      $("#version").dataset.set = "1";
+    }
+    $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    $("#updated").textContent = "Update failed: " + e.message;
+  }
 }
+// Don't redraw lists while someone is typing in a filter or a PIN box.
+function busy() {
+  const a = document.activeElement;
+  return a && (a.tagName === "INPUT" || a.tagName === "SELECT") && a.id !== "range";
+}
+
 (function initRange() {
   try {
     const saved = localStorage.getItem("dz-range");
     if (saved && RANGE_NAMES[saved]) $("#range").value = saved;
-    if (localStorage.getItem("dz-dev-all") === "1") $("#dev-all").checked = true;
   } catch (e) { /* storage unavailable: defaults */ }
   setRangeLabels();
   $("#range").addEventListener("change", () => {
     try { localStorage.setItem("dz-range", String(rangeH())); } catch (e) { /* ignore */ }
     setRangeLabels();
     refresh();
-    if (currentDevice) showDevice(currentDevice.mac);
-  });
-  $("#dev-all").addEventListener("change", () => {
-    try { localStorage.setItem("dz-dev-all", $("#dev-all").checked ? "1" : "0"); } catch (e) { /* ignore */ }
-    loadDevices();
   });
 })();
 
-async function refresh() {
-  try {
-    await Promise.all([loadTiles(), loadDevices(), loadTables(), loadNoisy().catch(() => {}),
-      loadRules().catch(rulesDown)]);
-    $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
-  } catch (e) {
-    $("#updated").textContent = "Update failed: " + e.message;
-  }
-}
-
-// ---------------- AI (Phase 3) ----------------
-// The AI's output is untrusted too: rendered with textContent only.
-async function aiPost(path, payload) {
-  const r = await fetch(path, {
-    method: "POST", cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-Dazfire-Request": "1" },
-    body: JSON.stringify(payload),
-  });
-  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
-  let data = {};
-  try { data = await r.json(); } catch (e) { /* non-JSON */ }
-  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
-  return data;
-}
-
 $("#logout").addEventListener("click", async () => {
-  try { await aiPost("/api/logout", {}); } catch (e) { /* logged out anyway */ }
+  try { await post("/api/logout", {}); } catch (e) { /* logged out anyway */ }
   location.replace("/login");
 });
 
+// ---------------- AI (Phase 3) ----------------
+// The AI's output is untrusted too: rendered with textContent only.
 function section(title, content) {
   const s = el("div", null, "ai-sec");
   s.append(el("h3", title));
@@ -297,7 +544,7 @@ async function aiRun(path, payload, title, button) {
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
   if (button) button.disabled = true;
   try {
-    renderAI(await aiPost(path, payload));
+    renderAI(await post(path, payload));
   } catch (e) {
     $("#ai-body").replaceChildren(el("div", "AI request failed: " + e.message, "ai-warn"));
   } finally {
@@ -306,12 +553,6 @@ async function aiRun(path, payload, title, button) {
 }
 
 $("#ai-close").addEventListener("click", () => $("#ai-panel").classList.add("hidden"));
-$("#explain-device").addEventListener("click", (ev) => {
-  if (currentDevice) {
-    aiRun("/api/ai/explain-device", { mac: currentDevice.mac },
-      "Device: " + (currentDevice.name || currentDevice.hostname || currentDevice.ip), ev.currentTarget);
-  }
-});
 $("#ask-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const q = $("#ask-input").value.trim();
@@ -337,7 +578,7 @@ function ruleCard(r, kind) {
   card.append(top);
   for (const w of r.warnings || []) card.append(el("div", "⚠ " + w, "rule-warn"));
   let meta = "#" + r.id + " · proposed " + fmtWhen(r.created);
-  if (r.request_text && r.source === "ai") meta += " · from your request: \u201c" + r.request_text + "\u201d";
+  if (r.request_text && r.source === "ai") meta += " · from your request: “" + r.request_text + "”";
   if (r.approved) meta += " · approved " + fmtWhen(r.approved);
   if (r.expires) meta += " · expires " + fmtWhen(r.expires);
   if (r.ended) meta += " · ended " + fmtWhen(r.ended) + " (" + r.status + ")";
@@ -366,9 +607,9 @@ async function ruleAction(path, payload, button, msg) {
   button.disabled = true;
   msg.className = "rule-msg"; msg.textContent = "Working…";
   try {
-    await aiPost(path, payload);
+    await post(path, payload);
     msg.textContent = "Done.";
-    await loadRules();
+    await loadRules(true);
   } catch (e) {
     msg.className = "rule-msg err"; msg.textContent = e.message;
   } finally {
@@ -377,12 +618,22 @@ async function ruleAction(path, payload, button, msg) {
 }
 
 function fillRules(sel, rows, kind, empty) {
-  const box = $(sel);
-  box.replaceChildren(...(rows.length ? rows.map((r) => ruleCard(r, kind)) : [el("div", empty, "muted")]));
+  $(sel).replaceChildren(...(rows.length ? rows.map((r) => ruleCard(r, kind)) : [el("div", empty, "muted")]));
 }
 
-async function loadRules() {
+let rulesShown = "";
+async function loadRules(force) {
   const d = await api("/api/rules");
+  lastRules = d;
+  const badge = $("#nav-pending");
+  badge.textContent = d.pending.length;
+  badge.classList.toggle("hidden", !d.pending.length);
+  if (route.page !== "rules") return;
+  // Redraw only when something changed, so a PIN being typed isn't wiped out.
+  const sig = JSON.stringify([d.pending.map((r) => r.id), d.active.map((r) => [r.id, r.enforcing_now]),
+    d.history.map((r) => r.id), d.pin_set, d.last_error]);
+  if (!force && sig === rulesShown) return;
+  rulesShown = sig;
   $("#pin-status").replaceChildren(...(d.pin_set ? [] :
     [el("div", "No approval PIN is set yet. On dazfire-fw run: sudo dazfire-set-pin", "ai-warn")]));
   if (d.last_error) $("#pin-status").append(el("div", "Enforcer problem: " + d.last_error, "ai-warn"));
@@ -419,8 +670,8 @@ $("#rule-form").addEventListener("submit", async (ev) => {
   btn.disabled = true;
   $("#rule-ai").replaceChildren(el("div", "Drafting…", "ai-loading"));
   try {
-    showRuleAI(await aiPost("/api/rules/request", { text }));
-    await loadRules();
+    showRuleAI(await post("/api/rules/request", { text }));
+    await loadRules(true);
   } catch (e) {
     $("#rule-ai").replaceChildren(el("div", "Request failed: " + e.message, "ai-warn"));
   } finally {
@@ -440,13 +691,12 @@ function keepRow(key) {
 }
 
 async function tuneRule(g, action) {
+  location.hash = "#/rules";
   try {
-    await aiPost("/api/rules/tune", { sid: g.sid, mac: g.mac || null, action });
-    await Promise.all([loadRules(), loadNoisy()]);
-    $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
+    await post("/api/rules/tune", { sid: g.sid, mac: g.mac || null, action });
+    await loadRules(true);
   } catch (e) {
     $("#rule-ai").replaceChildren(el("div", "Could not propose tuning: " + e.message, "ai-warn"));
-    $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
 
@@ -455,8 +705,12 @@ async function loadNoisy() {
   const kept = keepUntil();
   const shown = res.alerts.filter((g) => !(kept[g.sid + "|" + (g.mac || "")] > Date.now()));
   fill("#noisy", shown.map((g) => {
-    const who = g.mac ? hostCell(devName(g) + " · " + g.ip, "")
-                      : el("span", "every device (packet-level event)");
+    let who;
+    if (g.mac) {
+      who = link(devName(g) + " · " + g.ip, "#/device/" + encodeURIComponent(g.mac));
+    } else {
+      who = el("span", "every device (packet-level event)");
+    }
     const btns = el("span", null, "btns");
     const ex = el("button", "Explain", "small");
     ex.addEventListener("click", () => aiRun("/api/ai/explain-alert", { id: g.last_id }, "Alert: " + g.signature, ex));
@@ -482,47 +736,5 @@ async function loadNoisy() {
       " an hour for one alert on one device).");
 }
 
-async function manualRule(type) {
-  if (!currentDevice) return;
-  try {
-    await aiPost("/api/rules/manual", { type, mac: currentDevice.mac });
-    await loadRules();
-    $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
-  } catch (e) {
-    $("#rule-ai").replaceChildren(el("div", "Could not propose: " + e.message, "ai-warn"));
-    $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-}
-// ---------------- Rename (0.11) ----------------
-function closeRename() { $("#rename-box").classList.add("hidden"); $("#rename-msg").textContent = ""; }
-$("#dev-rename").addEventListener("click", () => {
-  if (!currentDevice) return;
-  $("#rename-name").value = currentDevice.name || "";
-  $("#rename-name").placeholder = currentDevice.hostname || "e.g. Living room TV";
-  $("#rename-pin").value = "";
-  $("#rename-clear").classList.toggle("hidden", !currentDevice.name);
-  $("#rename-box").classList.remove("hidden");
-  $("#rename-name").focus();
-});
-$("#rename-cancel").addEventListener("click", closeRename);
-async function saveName(name) {
-  const msg = $("#rename-msg");
-  msg.className = "rule-msg"; msg.textContent = "Saving…";
-  try {
-    await aiPost("/api/devices/name", { mac: currentDevice.mac, name, pin: $("#rename-pin").value });
-    msg.textContent = "Saved. It shows everywhere within a few seconds.";
-    $("#rename-pin").value = "";
-    setTimeout(() => { if (currentDevice) showDevice(currentDevice.mac); loadDevices(); }, 3000);
-  } catch (e) {
-    msg.className = "rule-msg err"; msg.textContent = e.message;
-  }
-}
-$("#rename-box").addEventListener("submit", (ev) => { ev.preventDefault(); saveName($("#rename-name").value.trim()); });
-$("#rename-clear").addEventListener("click", () => saveName(""));
-
-$("#dev-noinet").addEventListener("click", () => manualRule("block_device_internet"));
-$("#dev-quarantine").addEventListener("click", () => manualRule("quarantine_device"));
-$("#dev-untrust").addEventListener("click", () => manualRule("untrust_device"));
-
-refresh();
-setInterval(refresh, 15000);
+showPage();
+setInterval(() => { if (!busy() && !document.hidden) refresh(); }, 15000);
