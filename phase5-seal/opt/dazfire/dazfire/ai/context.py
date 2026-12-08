@@ -31,6 +31,8 @@ def _device(row):
     return {
         "ip": row["ip"], "mac": row["mac"], "segment": row["segment"],
         "hostname": U(row["hostname"]) if row["hostname"] else None,
+        # chosen by the owner with their PIN (0.11): a trusted label, unlike the hostname
+        "owner_name": (row["name"] if "name" in row.keys() else None) or None,
         "dazfire_hostname_flags": flags,
         "first_seen": _t(row["first_seen"]), "last_seen": _t(row["last_seen"]),
         "connections_total": row["flows"], "bytes_sent": row["bytes_out"], "bytes_received": row["bytes_in"],

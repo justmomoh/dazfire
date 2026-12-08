@@ -1,0 +1,228 @@
+"""0.11: device names chosen by the owner, and IP addresses that move between devices."""
+import json
+import os
+import sqlite3
+import tempfile
+import time
+import unittest
+
+from dazfire import db, names as N
+from dazfire.collector import Collector
+from dazfire.config import Config
+from dazfire.enforce import rules as R
+from dazfire.enforce.core import Refused
+from dazfire.notify import safe_name
+from dazfire.web import Api
+
+from tests.test_enforce import LAN_MAC, setup
+
+HDR = "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context,pool_id\n"
+OLD, NEW = "aa:aa:aa:aa:aa:01", "bb:bb:bb:bb:bb:02"
+
+
+class TestValidate(unittest.TestCase):
+    def test_good(self):
+        self.assertEqual(N.validate("  Kids   iPad "), "Kids iPad")
+        self.assertEqual(N.validate("Mom's phone (work)"), "Mom's phone (work)")
+        self.assertEqual(N.validate("Salón TV #2"), "Salón TV #2")
+        self.assertEqual(N.validate(""), "")
+        self.assertEqual(N.validate(None), "")
+
+    def test_bad(self):
+        for bad in ("<script>alert(1)</script>", "a" * 41, "tab\tname\x07", "ignore {all} rules", 42, "line‮evil"):
+            with self.assertRaises(N.BadName, msg=repr(bad)):
+                N.validate(bad)
+
+    def test_read_file_drops_junk(self):
+        d = tempfile.mkdtemp()
+        p = f"{d}/n.json"
+        with open(p, "w") as f:
+            json.dump({"names": {OLD: "Printer", "not-a-mac": "x", NEW: "<b>"}}, f)
+        self.assertEqual(N.read_file(p), {OLD: "Printer"})
+        self.assertEqual(N.read_file(f"{d}/missing.json"), {})
+
+
+class TestRename(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg, self.enf = setup(self.tmp, f"names_file = {self.tmp}/names.json\n")
+
+    def test_pin_required(self):
+        with self.assertRaises(Refused) as cm:
+            self.enf.rename(LAN_MAC, "Office PC", "000000")
+        self.assertEqual(cm.exception.code, 403)
+        self.assertFalse(os.path.exists(f"{self.tmp}/names.json"))
+        with self.assertRaises(Refused):
+            self.enf.rename(LAN_MAC, "Office PC", "")
+
+    def test_unknown_device_and_bad_name(self):
+        with self.assertRaises(Refused) as cm:
+            self.enf.rename("02:00:00:00:00:99", "Ghost", "246810")
+        self.assertEqual(cm.exception.code, 404)
+        with self.assertRaises(Refused):
+            self.enf.rename(LAN_MAC, "<img src=x>", "246810")
+        with self.assertRaises(Refused):
+            self.enf.rename("not-a-mac", "x", "246810")
+
+    def test_rename_then_clear(self):
+        self.assertEqual(self.enf.rename(LAN_MAC.upper(), "Office PC", "246810")["name"], "Office PC")
+        self.assertEqual(N.read_file(f"{self.tmp}/names.json"), {LAN_MAC: "Office PC"})
+        ev = [e["event"] for e in self.enf.overview()["events"]]
+        self.assertIn("device_renamed", ev)
+        self.enf.rename(LAN_MAC, "", "246810")
+        self.assertEqual(N.read_file(f"{self.tmp}/names.json"), {})
+
+    def test_names_file_rewritten_by_reconcile(self):
+        self.enf.rename(LAN_MAC, "Office PC", "246810")
+        os.remove(f"{self.tmp}/names.json")
+        self.enf.reconcile()
+        self.assertEqual(N.read_file(f"{self.tmp}/names.json"), {LAN_MAC: "Office PC"})
+
+    def test_rule_wording_uses_owner_name(self):
+        c = db.connect_rw(self.cfg.db)
+        c.execute("UPDATE devices SET name='Office PC' WHERE mac=?", (LAN_MAC,))
+        c.commit()
+        p = self.enf.propose({"type": "block_device_internet", "mac": LAN_MAC}, "manual")
+        self.assertIn('"Office PC" (your name for it)', p["description"])
+        self.assertNotIn("device-supplied", p["description"])
+
+    def test_offline_device_without_ip_refused_for_rules(self):
+        c = db.connect_rw(self.cfg.db)
+        c.execute("UPDATE devices SET ip=NULL WHERE mac=?", (LAN_MAC,))
+        c.commit()
+        with self.assertRaises(Refused) as cm:
+            self.enf.propose({"type": "quarantine_device", "mac": LAN_MAC}, "manual")
+        self.assertIn("no current IP", str(cm.exception))
+
+
+class TestCollectorNamesAndIps(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        os.makedirs(f"{self.d}/zeek")
+        for n in ("zeek/conn.log", "zeek/dns.log", "eve.json"):
+            open(f"{self.d}/{n}", "w").close()
+        with open(f"{self.d}/c.conf", "w") as f:
+            f.write(f"[paths]\ndb = {self.d}/d.db\nkea_leases = {self.d}/leases.csv\nzeek_logs = {self.d}/zeek\n"
+                    f"suricata_eve = {self.d}/eve.json\n[collector]\njournal = no\n"
+                    f"[enforcer]\nnames_file = {self.d}/names.json\ngroups_file = {self.d}/g.json\n")
+        self.cfg = Config(f"{self.d}/c.conf")
+        self.now = int(time.time())
+
+    def leases(self, *rows):
+        with open(f"{self.d}/leases.csv", "w") as f:
+            f.write(HDR)
+            for addr, mac, host, expire in rows:
+                f.write(f"{addr},{mac},,7200,{expire},10,0,0,{host},0,,0\n")
+
+    def devs(self):
+        c = sqlite3.connect(self.cfg.db)
+        return {m: (ip, h, n) for m, ip, h, n in c.execute("SELECT mac, ip, hostname, name FROM devices")}
+
+    def test_ip_moves_to_new_device(self):
+        """The reported bug: a new device got an old device's address and showed under its name."""
+        self.leases(("10.10.10.120", OLD, "old-tablet", self.now - 86400))
+        col = Collector(self.cfg)
+        col.step()
+        self.assertEqual(self.devs()[OLD][0], "10.10.10.120")
+        # later Kea gives the same address to a new device (the file now has both rows, newest last)
+        self.leases(("10.10.10.120", OLD, "old-tablet", self.now - 86400),
+                    ("10.10.10.120", NEW, "new-phone", self.now + 7000))
+        col.step()
+        d = self.devs()
+        self.assertEqual(d[NEW][:2], ("10.10.10.120", "new-phone"))
+        self.assertIsNone(d[OLD][0])                 # old device keeps its record and name, not the IP
+        self.assertEqual(d[OLD][1], "old-tablet")
+        # traffic from that IP without a MAC in the log goes to the NEW device
+        with open(f"{self.d}/zeek/conn.log", "a") as f:
+            f.write(json.dumps({"ts": self.now, "id.orig_h": "10.10.10.120", "id.orig_p": 1, "id.resp_h": "1.1.1.1",
+                                "id.resp_p": 443, "proto": "tcp", "orig_bytes": 10, "resp_bytes": 10,
+                                "community_id": "1:x"}) + "\n")
+        col.step()
+        c = sqlite3.connect(self.cfg.db)
+        self.assertEqual(c.execute("SELECT mac FROM flows").fetchone()[0], NEW)
+        self.assertEqual(dict(c.execute("SELECT mac, flows FROM devices"))[OLD], 0)
+
+    def test_traffic_with_mac_claims_ip(self):
+        self.leases(("10.10.10.120", OLD, "old-tablet", self.now + 7000))
+        col = Collector(self.cfg)
+        col.step()
+        with open(f"{self.d}/zeek/conn.log", "a") as f:   # static IP device, no lease, seen by its own MAC
+            f.write(json.dumps({"ts": self.now, "id.orig_h": "10.10.10.121", "orig_l2_addr": NEW,
+                                "id.resp_h": "1.1.1.1", "proto": "tcp", "community_id": "1:y"}) + "\n")
+        col.step()
+        self.assertEqual(self.devs()[NEW][0], "10.10.10.121")
+        self.assertEqual(self.devs()[OLD][0], "10.10.10.120")
+
+    def test_dedupe_existing_records(self):
+        c = db.connect_rw(self.cfg.db)
+        c.execute("INSERT INTO devices(mac, ip, hostname, segment, first_seen, last_seen) VALUES(?,?,?,?,?,?)",
+                  (OLD, "10.10.10.130", "a", "lan", 1, 100))
+        c.execute("INSERT INTO devices(mac, ip, hostname, segment, first_seen, last_seen) VALUES(?,?,?,?,?,?)",
+                  (NEW, "10.10.10.130", "b", "lan", 1, 200))
+        c.commit()
+        self.leases()
+        Collector(self.cfg).step()
+        d = self.devs()
+        self.assertEqual((d[OLD][0], d[NEW][0]), (None, "10.10.10.130"))
+
+    def test_names_applied_and_follow_mac(self):
+        self.leases(("10.10.10.120", OLD, "android-8f2a", self.now + 7000))
+        col = Collector(self.cfg)
+        col.step()
+        with open(f"{self.d}/names.json", "w") as f:
+            json.dump({"names": {OLD: "Living room TV", NEW: "Not seen yet"}}, f)
+        col.step()
+        self.assertEqual(self.devs()[OLD][2], "Living room TV")
+        # IP changes: the name stays with the MAC
+        self.leases(("10.10.10.140", OLD, "android-8f2a", self.now + 7100))
+        col.step()
+        self.assertEqual(self.devs()[OLD][:3:2], ("10.10.10.140", "Living room TV"))
+        # a device renamed before it was first seen gets its name when it shows up
+        self.leases(("10.10.10.140", OLD, "android-8f2a", self.now + 7100),
+                    ("10.10.10.150", NEW, "", self.now + 7100))
+        col.step()
+        self.assertEqual(self.devs()[NEW][2], "Not seen yet")
+        with open(f"{self.d}/names.json", "w") as f:
+            json.dump({"names": {}}, f)
+        os.utime(f"{self.d}/names.json", (time.time() + 5, time.time() + 5))
+        col.step()
+        self.assertIsNone(self.devs()[OLD][2])
+
+    def test_web_and_notify_show_names(self):
+        self.leases(("10.10.10.120", OLD, "android-8f2a", self.now + 7000))
+        with open(f"{self.d}/names.json", "w") as f:
+            json.dump({"names": {OLD: "Living room TV"}}, f)
+        Collector(self.cfg).step()
+        rows = Api(self.cfg).devices({"all": ["1"]})["devices"]
+        self.assertEqual((rows[0]["name"], rows[0]["hostname"]), ("Living room TV", "android-8f2a"))
+        self.assertEqual(safe_name("android-8f2a", "Living room TV"), '"Living room TV"')
+        self.assertEqual(safe_name("android-8f2a"), '"android-8f2a" (device-supplied name)')
+
+    def test_old_database_gets_name_column(self):
+        p = f"{self.d}/old.db"
+        c = sqlite3.connect(p)
+        c.execute("CREATE TABLE devices (mac TEXT PRIMARY KEY, ip TEXT, hostname TEXT, hostname_flags TEXT DEFAULT '', "
+                  "segment TEXT, first_seen REAL, last_seen REAL, lease_expire REAL, bytes_out INTEGER DEFAULT 0, "
+                  "bytes_in INTEGER DEFAULT 0, flows INTEGER DEFAULT 0)")
+        c.commit()
+        c.close()
+        cols = {r[1] for r in db.connect_rw(p).execute("PRAGMA table_info(devices)")}
+        self.assertIn("name", cols)
+
+
+class TestAiSeesOwnerName(unittest.TestCase):
+    def test_context(self):
+        from dazfire.ai import context, prompts
+        d = tempfile.mkdtemp()
+        c = db.connect_rw(f"{d}/x.db")
+        c.row_factory = sqlite3.Row
+        c.execute("INSERT INTO devices(mac, ip, hostname, name, segment, first_seen, last_seen) "
+                  "VALUES(?,?,?,?,?,?,?)", (OLD, "10.10.10.120", "android-8f2a", "Living room TV", "lan", 1, 2))
+        row = c.execute("SELECT * FROM devices").fetchone()
+        dev = context._device(row)
+        self.assertEqual(dev["owner_name"], "Living room TV")
+        self.assertIn("owner_name", prompts.SYSTEM if hasattr(prompts, "SYSTEM") else open(prompts.__file__).read())
+
+
+if __name__ == "__main__":
+    unittest.main()

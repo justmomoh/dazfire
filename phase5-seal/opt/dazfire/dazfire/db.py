@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS devices (
     ip             TEXT,
     hostname       TEXT,            -- cleaned (untrusted.clean)
     hostname_flags TEXT DEFAULT '', -- comma list from untrusted.hostname_flags
+    name           TEXT,            -- chosen by the owner (0.11); NULL = use hostname
     segment        TEXT,            -- lan | iot
     first_seen     REAL,
     last_seen      REAL,
@@ -53,6 +54,10 @@ def connect_rw(path):
     conn = sqlite3.connect(path, timeout=10)
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(devices)")}
+    if "name" not in cols:  # 0.11 upgrade
+        conn.execute("ALTER TABLE devices ADD COLUMN name TEXT")
+        conn.commit()
     return conn
 
 

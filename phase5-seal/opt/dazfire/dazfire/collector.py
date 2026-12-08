@@ -17,6 +17,7 @@ import time
 from datetime import datetime
 
 from . import db
+from . import names as N
 from .config import Config
 from .tail import FileTailer
 from .untrusted import clean, hostname_flags
@@ -103,6 +104,39 @@ class Collector:
         ).fetchone()
         return row[0] if row else None
 
+    def _claim_ip(self, mac, ip):
+        """This device holds this IP now, so no other device does. DHCP hands a freed
+        address to the next device that asks; without this, traffic and names from
+        the new device were credited to whichever old device last had the address
+        (found on the real box: a new device showed up under an old device's name)."""
+        if mac and ip:
+            self.conn.execute("UPDATE devices SET ip=NULL WHERE ip=? AND mac!=?", (ip, mac))
+
+    def dedupe_ips(self):
+        """Clean-up for records written before 0.11: where several devices still share
+        an IP, only the one seen most recently keeps it."""
+        dup = self.conn.execute("SELECT ip FROM devices WHERE ip IS NOT NULL GROUP BY ip HAVING COUNT(*) > 1").fetchall()
+        for (ip,) in dup:
+            keep = self.conn.execute("SELECT mac FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1",
+                                     (ip,)).fetchone()[0]
+            self._claim_ip(keep, ip)
+
+    # ---------------- owner-chosen names (0.11) ----------------
+    def apply_names(self):
+        path = getattr(self.cfg, "enf_names_file", "")
+        try:
+            mtime = os.stat(path).st_mtime if path else None
+        except OSError:
+            mtime = None
+        if mtime != getattr(self, "_names_mtime", "unset"):
+            self._names = N.read_file(path) if mtime is not None else {}
+            self._names_mtime = mtime
+        names = self._names
+        for mac, cur in self.conn.execute("SELECT mac, name FROM devices").fetchall():
+            want = names.get(mac)
+            if want != cur:
+                self.conn.execute("UPDATE devices SET name=? WHERE mac=?", (want, mac))
+
     # ---------------- groups ----------------
     def _untrusted(self):
         """MACs moved to the Untrusted group by approved rules (file written by the enforcer)."""
@@ -131,21 +165,24 @@ class Collector:
 
     def apply_groups(self):
         """Re-label known devices when a group rule is added, removed or expires."""
-        for mac, ip, seg in self.conn.execute("SELECT mac, ip, segment FROM devices").fetchall():
+        for mac, ip, seg in self.conn.execute("SELECT mac, ip, segment FROM devices WHERE ip IS NOT NULL").fetchall():
             want = self._segment(mac, ip)
             if want and want != seg:
                 self.conn.execute("UPDATE devices SET segment=? WHERE mac=?", (want, mac))
 
     def _upsert_device(self, mac, ip, ts, hostname=None, flags=None, lease_expire=None):
-        seg = self._segment(mac, ip)
-        if not mac or not seg or mac in self.cfg.router_macs:
+        seg = self._segment(mac, ip) if ip else None
+        if not mac or (ip and not seg) or mac in self.cfg.router_macs:
             return
+        if not ip and not self.conn.execute("SELECT 1 FROM devices WHERE mac=?", (mac,)).fetchone():
+            return  # nothing known about it and no address: not worth a record
         self.conn.execute(
             """INSERT INTO devices(mac, ip, hostname, hostname_flags, segment,
                                    first_seen, last_seen, lease_expire)
                VALUES(?,?,?,?,?,?,?,?)
                ON CONFLICT(mac) DO UPDATE SET
-                 ip=excluded.ip, segment=excluded.segment,
+                 ip=COALESCE(excluded.ip, devices.ip),
+                 segment=COALESCE(excluded.segment, devices.segment),
                  hostname=COALESCE(excluded.hostname, devices.hostname),
                  hostname_flags=COALESCE(excluded.hostname_flags, devices.hostname_flags),
                  lease_expire=COALESCE(excluded.lease_expire, devices.lease_expire),
@@ -168,7 +205,7 @@ class Collector:
                 if addr:
                     latest[addr] = row
         now = time.time()
-        for addr, row in latest.items():
+        for addr, row in sorted(latest.items(), key=lambda kv: _float(kv[1].get("expire")) or 0):
             mac = _mac(row.get("hwaddr"))
             expire = _float(row.get("expire"))
             if not mac or row.get("state") not in ("0", None):  # 0 = default/active
@@ -185,6 +222,13 @@ class Collector:
                 seen = min(expire - life, now)
             else:
                 seen = min(expire, now) if expire else now
+            if expire and expire > now:
+                self._claim_ip(mac, addr)  # current lease: this device owns the address
+            elif self.conn.execute("SELECT 1 FROM devices WHERE ip=? AND mac!=?", (addr, mac)).fetchone():
+                # an old, expired lease for an address someone else has now: record
+                # the device but don't give it the address back
+                self._upsert_device(mac, None, seen, host, flags, expire)
+                continue
             self._upsert_device(mac, addr, seen, host, flags, expire)
 
     # ---------------- Zeek ----------------
@@ -198,7 +242,8 @@ class Collector:
             if self._seen_twice("flows", cid, ts):
                 continue
             src, dst = clean(r.get("id.orig_h"), 45), clean(r.get("id.resp_h"), 45)
-            mac = self._device_mac(r.get("orig_l2_addr")) or self._ip_to_mac(src)
+            l2 = self._device_mac(r.get("orig_l2_addr"))
+            mac = l2 or self._ip_to_mac(src)
             ob, rb = _int(r.get("orig_bytes")) or 0, _int(r.get("resp_bytes")) or 0
             self.conn.execute(
                 """INSERT INTO flows(ts, community_id, mac, src_ip, src_port, dst_ip, dst_port,
@@ -210,6 +255,8 @@ class Collector:
                  clean(r.get("conn_state"), 8)),
             )
             if src not in self.cfg.router_ips and self.cfg.segment(src) and mac:
+                if l2:
+                    self._claim_ip(mac, src)
                 self._upsert_device(mac, src, ts)
                 self.conn.execute(
                     "UPDATE devices SET bytes_out=bytes_out+?, bytes_in=bytes_in+?, flows=flows+1 WHERE mac=?",
@@ -313,7 +360,8 @@ class Collector:
     def step(self):
         for name, fn in (("leases", self.ingest_leases), ("zeek_conn", self.ingest_zeek_conn),
                          ("zeek_dns", self.ingest_zeek_dns), ("suricata", self.ingest_suricata),
-                         ("groups", self.apply_groups)):
+                         ("groups", self.apply_groups), ("names", self.apply_names),
+                         ("ips", self.dedupe_ips)):
             try:
                 fn()
                 self.conn.commit()

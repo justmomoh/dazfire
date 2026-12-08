@@ -84,6 +84,21 @@ function hostCell(name, flags) {
   return span;
 }
 
+// 0.11: the owner's name for a device wins; the device's own hostname stays visible
+// underneath, because it can change (and can't be trusted).
+function devName(d) { return (d && (d.name || d.hostname)) || "(no name)"; }
+function nameCell(d) {
+  if (!d.name) return hostCell(d.hostname, d.hostname_flags);
+  const span = el("span", null, "named");
+  span.append(el("strong", d.name));
+  const sub = el("span", null, "sub");
+  sub.append(el("span", "device says: " + (d.hostname || "(nothing)")));
+  for (const f of (d.hostname_flags || "").split(",").filter(Boolean)) sub.append(el("span", f.replace(/_/g, " "), "flag"));
+  span.append(sub);
+  return span;
+}
+function ipText(ip) { return ip || "—"; }
+
 function sevCell(s) { return el("span", s ?? "—", "sev" + (s || 3)); }
 function mono(t) { return el("span", t, "mono"); }
 
@@ -131,7 +146,7 @@ async function loadDevices() {
   const res = await api(all ? "/api/devices?all=1" : withRange("/api/devices"));
   const devs = res.devices;
   const trs = fill("#devices", devs.map((d) => [
-    segBadge(d.segment), mono(d.ip), hostCell(d.hostname, d.hostname_flags), mono(d.mac),
+    segBadge(d.segment), mono(ipText(d.ip)), nameCell(d), mono(d.mac),
     d.flows, fmtBytes(d.bytes_out), fmtBytes(d.bytes_in), ago(d.first_seen), ago(d.last_seen),
   ]), all || !res.total ? "No devices yet: they appear after their first DHCP lease or connection."
                         : "No devices seen in the " + RANGE_NAMES[rangeH()] + ".");
@@ -151,8 +166,11 @@ async function showDevice(mac) {
   currentDevice = d.device;
   $("#dev-untrust").classList.toggle("hidden", d.device.segment !== "lan");
   $("#detail").classList.remove("hidden");
-  $("#detail-title").textContent =
-    "Device " + (d.device.hostname || "(no hostname)") + " · " + d.device.ip + " · " + d.device.mac;
+  $("#detail-title").textContent = devName(d.device) + " · " + ipText(d.device.ip) + " · " + d.device.mac;
+  $("#detail-sub").textContent = d.device.name
+    ? "Your name for it. The device calls itself: " + (d.device.hostname || "(nothing)")
+    : "Name chosen by the device itself. Give it your own with Rename.";
+  closeRename();
   fill("#d-dest", d.top_destinations.map((r) => [mono(r.dst_ip), r.dst_port, r.service || r.proto, r.flows, fmtBytes(r.bytes)]));
   fill("#d-dns", d.dns.map((r) => [mono(r.query), r.rcode, r.n]));
   fill("#d-alerts", d.alerts.map((r) => [clock(r.ts), r.signature, sevCell(r.severity)]), "No alerts");
@@ -172,7 +190,7 @@ async function loadTables() {
       mono(a.src_ip + (a.src_port ? ":" + a.src_port : "")), mono(a.dst_ip + (a.dst_port ? ":" + a.dst_port : "")), b];
   }), "No alerts");
   fill("#fw", fw.map((f) => [clock(f.ts), f.prefix,
-    mono((f.hostname ? f.hostname + " " : "") + f.src_ip), mono(f.dst_ip + (f.dst_port ? ":" + f.dst_port : "")), f.proto]), "No blocks");
+    mono(((f.name || f.hostname) ? (f.name || f.hostname) + " " : "") + f.src_ip), mono(f.dst_ip + (f.dst_port ? ":" + f.dst_port : "")), f.proto]), "No blocks");
   fill("#dns", dns.map((q) => [mono(q.query), q.n, q.nx || 0, q.clients]));
   fill("#dest", dest.map((r) => [mono(r.dst_ip), r.dst_port, r.service || r.proto, r.devices, fmtBytes(r.bytes)]));
 }
@@ -291,7 +309,7 @@ $("#ai-close").addEventListener("click", () => $("#ai-panel").classList.add("hid
 $("#explain-device").addEventListener("click", (ev) => {
   if (currentDevice) {
     aiRun("/api/ai/explain-device", { mac: currentDevice.mac },
-      "Device: " + (currentDevice.hostname || currentDevice.ip), ev.currentTarget);
+      "Device: " + (currentDevice.name || currentDevice.hostname || currentDevice.ip), ev.currentTarget);
   }
 });
 $("#ask-form").addEventListener("submit", (ev) => {
@@ -437,7 +455,7 @@ async function loadNoisy() {
   const kept = keepUntil();
   const shown = res.alerts.filter((g) => !(kept[g.sid + "|" + (g.mac || "")] > Date.now()));
   fill("#noisy", shown.map((g) => {
-    const who = g.mac ? hostCell((g.hostname || "(no hostname)") + " · " + g.ip, "")
+    const who = g.mac ? hostCell(devName(g) + " · " + g.ip, "")
                       : el("span", "every device (packet-level event)");
     const btns = el("span", null, "btns");
     const ex = el("button", "Explain", "small");
@@ -475,6 +493,33 @@ async function manualRule(type) {
     $("#rules").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
+// ---------------- Rename (0.11) ----------------
+function closeRename() { $("#rename-box").classList.add("hidden"); $("#rename-msg").textContent = ""; }
+$("#dev-rename").addEventListener("click", () => {
+  if (!currentDevice) return;
+  $("#rename-name").value = currentDevice.name || "";
+  $("#rename-name").placeholder = currentDevice.hostname || "e.g. Living room TV";
+  $("#rename-pin").value = "";
+  $("#rename-clear").classList.toggle("hidden", !currentDevice.name);
+  $("#rename-box").classList.remove("hidden");
+  $("#rename-name").focus();
+});
+$("#rename-cancel").addEventListener("click", closeRename);
+async function saveName(name) {
+  const msg = $("#rename-msg");
+  msg.className = "rule-msg"; msg.textContent = "Saving…";
+  try {
+    await aiPost("/api/devices/name", { mac: currentDevice.mac, name, pin: $("#rename-pin").value });
+    msg.textContent = "Saved. It shows everywhere within a few seconds.";
+    $("#rename-pin").value = "";
+    setTimeout(() => { if (currentDevice) showDevice(currentDevice.mac); loadDevices(); }, 3000);
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+  }
+}
+$("#rename-box").addEventListener("submit", (ev) => { ev.preventDefault(); saveName($("#rename-name").value.trim()); });
+$("#rename-clear").addEventListener("click", () => saveName(""));
+
 $("#dev-noinet").addEventListener("click", () => manualRule("block_device_internet"));
 $("#dev-quarantine").addEventListener("click", () => manualRule("quarantine_device"));
 $("#dev-untrust").addEventListener("click", () => manualRule("untrust_device"));

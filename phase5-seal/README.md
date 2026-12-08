@@ -277,3 +277,26 @@ sudo dazfire-remote-access off
 
 - **The network step can't be run on its own any more on an installed box.** Running `phase1/install.sh` by itself replaced the firewall with the base ruleset, and the dashboard showed "Enforcer problem: dz_noinet … dz_untrusted: No such file or directory". It now stops and points to the top-level `./install.sh`, which rebuilds the network and re-applies Phases 2 and 5.
 - The Phase 5 installer shows the Firefox canary's DNS status again.
+
+## 11. Version 0.11: your own device names
+
+### Rename a device
+
+Click a device, then **Rename…**. Type a name you'll recognise ("Living room TV", "Front door sensor"), enter your approval PIN and press **Save name**. **Use its own name** removes yours again.
+
+- **It follows the device.** The name is stored against the device's hardware (MAC) address, not its IP, so it stays when DHCP gives the device a new address.
+- **It shows everywhere:** the device list, alerts, firewall blocks, noisy alerts, rule wording ("your name for it"), phone notifications and Ask Dazfire answers. The name the device gives itself is still shown underneath, since it can change and can't be trusted.
+- **Why the PIN:** names appear in rules and notifications, so someone who got into the dashboard could otherwise give an unknown device a friendly name to hide it. Every rename is logged in the rules history events.
+- **The AI can't rename anything.** It reads your names (and is told they come from you), but renaming is only a button you press. Devices choose their own hostnames, so letting the AI act on names would let a device try to talk it into one.
+- **Phones and laptops** often use a random "private" Wi-Fi address. If one keeps reappearing as a new device, turn that off for your home Wi-Fi on that device.
+
+### Fixed: a new device shown under an old device's name
+
+When a device left, its IP went back to DHCP. The next device to get that address had its traffic credited to the old device, which then looked active under its old name. Now:
+- when a device gets an address (a current DHCP lease, or traffic carrying its own MAC), no other device keeps that address;
+- devices that already shared an address are cleaned up on the first run (the most recently seen keeps it);
+- an offline device keeps its record and name, with no IP ("—") until it comes back. Rules can't target it until it has an address again.
+
+### Tests
+
+118 unit tests, including the IP hand-over case from the real box, names following a MAC across IP changes, PIN refusal, and name validation (no markup, no control characters, 40 characters at most).

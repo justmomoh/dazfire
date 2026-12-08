@@ -68,14 +68,24 @@
       <h2>Devices <span class="range-label"></span></h2>
       <div class="dev-filter muted"><span id="dev-count"></span>
         <label><input type="checkbox" id="dev-all"> show every device ever seen</label></div>
-      <p class="hint">Hostnames are chosen by the device itself, so treat them as untrusted. Odd ones are flagged. Click a row for details.</p>
+      <p class="hint">A device picks its own name, so treat it as untrusted (odd ones are flagged). Click a row for details, and use <strong>Rename</strong> there to give a device a name you'll recognise.</p>
       <table id="devices"><thead><tr>
-        <th>Segment</th><th>IP</th><th>Hostname</th><th>MAC</th><th>Flows</th><th>Sent</th><th>Received</th><th>First seen</th><th>Last seen</th>
+        <th>Segment</th><th>IP</th><th>Name</th><th>MAC</th><th>Flows</th><th>Sent</th><th>Received</th><th>First seen</th><th>Last seen</th>
       </tr></thead><tbody></tbody></table>
     </section>
 
     <section class="card hidden" id="detail">
-      <div class="ai-head"><h2 id="detail-title">Device</h2><div class="btns"><button type="button" class="ghost" id="dev-untrust">Move to Untrusted…</button><button type="button" class="ghost" id="dev-noinet">Block internet…</button><button type="button" class="ghost" id="dev-quarantine">Quarantine…</button><button type="button" id="explain-device">Explain this device</button></div></div>
+      <div class="ai-head"><h2 id="detail-title">Device</h2><div class="btns"><button type="button" class="ghost" id="dev-rename">Rename…</button><button type="button" class="ghost" id="dev-untrust">Move to Untrusted…</button><button type="button" class="ghost" id="dev-noinet">Block internet…</button><button type="button" class="ghost" id="dev-quarantine">Quarantine…</button><button type="button" id="explain-device">Explain this device</button></div></div>
+      <p class="hint" id="detail-sub"></p>
+      <form id="rename-box" class="rename hidden" autocomplete="off">
+        <input id="rename-name" maxlength="40" aria-label="New name">
+        <input id="rename-pin" type="password" maxlength="64" placeholder="Approval PIN" aria-label="Approval PIN">
+        <button type="submit" class="small">Save name</button>
+        <button type="button" class="small ghost hidden" id="rename-clear">Use its own name</button>
+        <button type="button" class="small ghost" id="rename-cancel">Cancel</button>
+        <span id="rename-msg" class="rule-msg"></span>
+        <div class="hint">Stored with the device's hardware (MAC) address, so it follows the device even when its IP changes. Phones and laptops may use a random "private" Wi-Fi address; turn that off for your home Wi-Fi to keep their names.</div>
+      </form>
       <div class="grid2">
         <div><h3>Top destinations <span class="range-label"></span></h3><table id="d-dest"><thead><tr><th>Destination</th><th>Port</th><th>Service</th><th>Flows</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
         <div><h3>DNS lookups <span class="range-label"></span></h3><table id="d-dns"><thead><tr><th>Query</th><th>Result</th><th>Count</th></tr></thead><tbody></tbody></table></div>

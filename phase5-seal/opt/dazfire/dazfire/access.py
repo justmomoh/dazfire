@@ -108,7 +108,7 @@ def resolve(who, db=DB):
         name = ""
         try:
             with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
-                r = c.execute("SELECT hostname FROM devices WHERE mac=?", (w,)).fetchone()
+                r = c.execute("SELECT COALESCE(name, hostname) FROM devices WHERE mac=?", (w,)).fetchone()
                 name = (r[0] or "") if r else ""
         except sqlite3.Error:
             pass
@@ -119,7 +119,7 @@ def resolve(who, db=DB):
         raise AccessError(f"'{who}' is neither a MAC address (aa:bb:cc:dd:ee:ff) nor an IPv4 address")
     try:
         with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
-            r = c.execute("SELECT mac, hostname FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1",
+            r = c.execute("SELECT mac, COALESCE(name, hostname) FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1",
                           (ip,)).fetchone()
     except sqlite3.Error:
         r = None

@@ -183,10 +183,11 @@ class Api:
             for (sid, ip), g in groups.items():
                 if g["count_24h"] < self.cfg.noisy_per_day and g["count_1h"] < self.cfg.noisy_per_hour:
                     continue
-                dev = c.execute("SELECT mac, hostname, segment FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1",
-                                (ip,)).fetchone() if ip else None
+                dev = c.execute("SELECT mac, hostname, name, segment FROM devices WHERE ip=? "
+                                "ORDER BY last_seen DESC LIMIT 1", (ip,)).fetchone() if ip else None
                 g["mac"] = dev["mac"] if dev else None
                 g["hostname"] = dev["hostname"] if dev else None
+                g["name"] = dev["name"] if dev else None
                 g["segment"] = dev["segment"] if dev else None
                 if ip and not dev:
                     continue
@@ -199,7 +200,7 @@ class Api:
     def devices(self, qs):
         """Devices seen in the time range (?hours=), or every device ever seen (?all=1).
         Device records are never deleted, so a device that comes back keeps its history."""
-        q = ("SELECT mac, ip, hostname, hostname_flags, segment, first_seen, last_seen, "
+        q = ("SELECT mac, ip, hostname, name, hostname_flags, segment, first_seen, last_seen, "
              "lease_expire, bytes_out, bytes_in, flows FROM devices")
         with self.conn() as c:
             total = c.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
@@ -247,7 +248,7 @@ class Api:
         with self.conn() as c:
             return _rows(c.execute(
                 "SELECT f.ts, f.prefix, f.in_if, f.out_if, f.mac, f.src_ip, f.dst_ip, f.proto, "
-                "f.dst_port, d.hostname FROM fw_events f LEFT JOIN devices d ON d.mac=f.mac "
+                "f.dst_port, d.hostname, d.name FROM fw_events f LEFT JOIN devices d ON d.mac=f.mac "
                 "WHERE f.ts > ? ORDER BY f.ts DESC LIMIT ?", (_since(qs), _limit(qs))))
 
     def dns_top(self, qs):
@@ -303,7 +304,8 @@ def enf_call(cfg, method, path, payload=None):
 
 AI_POST = {"/api/ai/explain-alert": "/explain_alert", "/api/ai/explain-device": "/explain_device",
            "/api/ai/ask": "/ask"}
-ENF_POST = {"/api/rules/approve": "/approve", "/api/rules/reject": "/reject", "/api/rules/remove": "/remove"}
+ENF_POST = {"/api/rules/approve": "/approve", "/api/rules/reject": "/reject", "/api/rules/remove": "/remove",
+            "/api/devices/name": "/name"}   # 0.11: rename a device (PIN checked by the enforcer)
 MANUAL_TYPES = ("quarantine_device", "block_device_internet", "untrust_device")
 # Rule types that would cut the approving device off from this dashboard
 LOCKOUT_TYPES = ("quarantine_device", "untrust_device")

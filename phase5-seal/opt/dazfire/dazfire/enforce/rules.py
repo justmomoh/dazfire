@@ -90,10 +90,21 @@ def _device(conn, mac, router_macs):
     mac = mac.lower()
     if mac in router_macs:
         raise Invalid("that MAC belongs to Dazfire itself")
-    row = conn.execute("SELECT mac, ip, hostname, segment FROM devices WHERE mac=?", (mac,)).fetchone()
+    row = conn.execute("SELECT mac, ip, hostname, segment, name FROM devices WHERE mac=?", (mac,)).fetchone()
     if not row:
         raise Invalid(f"no known device with MAC {mac}")
-    return {"mac": row[0], "ip": row[1], "hostname": row[2] or "", "segment": row[3]}
+    if not row[1]:
+        raise Invalid(f"device {mac} has no current IP address (offline, its address now used by another device)")
+    return {"mac": row[0], "ip": row[1], "hostname": row[2] or "", "segment": row[3], "name": row[4] or ""}
+
+
+def _who(d):
+    """How a device is named in the words the owner approves."""
+    if d.get("name"):
+        return f'"{d["name"]}" (your name for it)'
+    if d.get("hostname"):
+        return f'"{d["hostname"]}" (device-supplied name)'
+    return ""
 
 
 def _domain(d, protected):
@@ -228,7 +239,7 @@ def describe(rtype, params, minutes, sched):
     """The words the human approves. Built from validated data only."""
     if rtype in DEVICE_TYPES:
         d = params["device"]
-        who = (f'"{d["hostname"]}" (device-supplied name) ' if d["hostname"] else "unnamed device ") + \
+        who = ((_who(d) + " ") if _who(d) else "unnamed device ") + \
               f'at {d["ip"]}, MAC {d["mac"]}, {ZONE_NAMES.get(d["segment"], d["segment"].upper())} zone'
         if rtype == "quarantine_device":
             what = f"Quarantine {who}: drop ALL of its traffic through Dazfire, including existing connections"
@@ -242,7 +253,7 @@ def describe(rtype, params, minutes, sched):
         sig = f'IDS alert {params["sid"]} "{params["signature"]}"'
         if params["action"] == "suppress":
             what = (f'Stop recording {sig} for '
-                    + (f'"{d["hostname"]}" (device-supplied name) at {d["ip"]}, MAC {d["mac"]}' if d and d["hostname"]
+                    + (f'{_who(d)} at {d["ip"]}, MAC {d["mac"]}' if d and _who(d)
                        else f'the device at {d["ip"]}, MAC {d["mac"]}' if d else "every device"))
         else:
             what = f"Limit {sig} to at most one alert per hour per device"

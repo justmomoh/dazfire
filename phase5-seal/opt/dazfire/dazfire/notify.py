@@ -40,10 +40,15 @@ SERVICES = ("nftables", "unbound", "kea-dhcp4-server", "suricata", "zeek",
             "dazfire-collector", "dazfire-enforcer", "dazfire-ai", "dazfire-web")
 MAX_AGE = 24 * 3600
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]")
+OWN_NAME = re.compile(r"[^\w .,'’&()+#\-]")   # owner names: validated already, spaces allowed
 SAFE_TEXT = re.compile(r"[^\x20-\x7e]")
 
 
-def safe_name(s):
+def safe_name(s, own=None):
+    """own = the owner's name for the device (0.11), preferred over its hostname."""
+    o = OWN_NAME.sub("", own or "").strip()[:40]
+    if o:
+        return f'"{o}"'
     s = SAFE_NAME.sub("", s or "")[:32]
     return f'"{s}" (device-supplied name)' if s else "unnamed device"
 
@@ -112,13 +117,13 @@ class Notifier:
             self._init_cursors(c)
             s = self.state
             if "new_device" in on:
-                rows = c.execute("SELECT mac, ip, hostname, segment, first_seen FROM devices WHERE first_seen > ? "
+                rows = c.execute("SELECT mac, ip, hostname, name, segment, first_seen FROM devices WHERE first_seen > ? "
                                  "ORDER BY first_seen", (s["device_ts"],)).fetchall()
                 for r in rows:
                     zone = ZONES.get(r["segment"], "home")
                     ev.append({"kind": "new_device", "ts": now, "urgent": False, "priority": 3,
                                "line": f"New device on the {zone} network" if minimal else
-                               f"{safe_name(r['hostname'])} at {r['ip']} ({zone})"})
+                               f"{safe_name(r['hostname'], r['name'])} at {r['ip'] or 'no address'} ({zone})"})
                 if rows:
                     s["device_ts"] = max(r["first_seen"] for r in rows)
             if "ids" in on:

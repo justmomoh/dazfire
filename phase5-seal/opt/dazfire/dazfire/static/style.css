@@ -127,3 +127,13 @@ tr.stale td { opacity: .55; }
   .btns { display: flex; flex-wrap: wrap; gap: 6px; }
   .dev-filter { flex-wrap: wrap; gap: 6px 12px; }
 }
+
+/* 0.11: owner-chosen device names and the Rename form */
+.named strong { display: block; }
+.named .sub { display: block; font-size: 11px; color: var(--muted); }
+.rename { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 8px; }
+.rename input { flex: 1 1 180px; }
+.rename #rename-pin { flex: 0 1 150px; }
+.rename .hint { flex-basis: 100%; margin: 4px 0 0; }
+.rename input { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }

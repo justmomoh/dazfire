@@ -52,6 +52,8 @@ DEFAULTS = {
         "unbound_rules_file": "/etc/unbound/unbound.conf.d/zz-dazfire-rules.conf",
         # MACs in the Untrusted group, written by the enforcer for the collector
         "groups_file": "/var/lib/dazfire/untrusted-macs.json",
+        # Device names chosen by the owner (0.11), written by the enforcer for the collector
+        "names_file": "/var/lib/dazfire/device-names.json",
         # Approved IDS alert tuning (0.8), read by Suricata
         "threshold_file": "/etc/suricata/dazfire/threshold.config",
         "reconcile_interval": "15",
@@ -146,6 +148,7 @@ class Config:
         self.enf_pin_file = e["pin_file"]
         self.enf_unbound_file = e["unbound_rules_file"]
         self.enf_groups_file = e["groups_file"]
+        self.enf_names_file = e["names_file"]
         self.enf_threshold_file = e["threshold_file"]
         self.enf_interval = float(e["reconcile_interval"])
         self.enf_max_active = int(e["max_active"])

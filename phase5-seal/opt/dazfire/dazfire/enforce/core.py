@@ -15,6 +15,7 @@ import time
 from contextlib import closing
 
 from .. import db
+from .. import names as N
 from ..untrusted import clean
 from . import rules as R
 from .appliers import SETS, ApplyError, Nft, SuricataThreshold, UnboundRules
@@ -41,6 +42,7 @@ class Enforcer:
         self.lock = threading.RLock()
         self.last_reconcile, self.last_error = 0.0, ""
         self._groups_written = None
+        self._names_written = None
 
     # ---------------- proposals ----------------
     def propose(self, intent, source, request_text=""):
@@ -72,6 +74,53 @@ class Enforcer:
             rid = self.store.add(intent["type"], params, minutes, sched, desc, warnings, source,
                                  clean(request_text, 500))
             return self.store.public(self.store.get(rid))
+
+    # ---------------- device names (0.11) ----------------
+    def rename(self, mac, name, pin):
+        """Give a device a name of the owner's choosing (empty = back to its own name).
+        Not a firewall change, but names appear in rules, alerts and AI answers, so
+        it needs the approval PIN like everything else that changes Dazfire."""
+        if not isinstance(mac, str) or not R.MAC_RE.match(mac.lower()):
+            raise Refused("not a valid MAC address")
+        mac = mac.lower()
+        try:
+            new = N.validate(name)
+        except N.BadName as e:
+            raise Refused(str(e))
+        with self.lock:
+            with closing(db.connect_ro(self.cfg.db)) as c:
+                row = c.execute("SELECT hostname FROM devices WHERE mac=?", (mac,)).fetchone()
+            if not row:
+                raise Refused(f"no known device with MAC {mac}", 404)
+            ok, msg = self.pin.verify(pin)
+            if not ok:
+                self.store.event(None, "rename_refused", f"{mac}: {msg}")
+                self.store.c.commit()
+                raise Refused(msg, 403)
+            old = self.store.names().get(mac, "")
+            self.store.set_name(mac, new)
+            self.store.event(None, "device_renamed",
+                             f'{mac}: "{old or row[0] or "(none)"}" -> "{new or "(its own name)"}"')
+            self.store.c.commit()
+            try:
+                self._write_names()
+            except OSError as e:
+                log.error("names file: %s", e)
+            return {"mac": mac, "name": new}
+
+    def _write_names(self):
+        path = getattr(self.cfg, "enf_names_file", "")
+        if not path:
+            return
+        data = dict(sorted(self.store.names().items()))
+        if data == self._names_written and os.path.exists(path):
+            return
+        fd, tmp = tempfile.mkstemp(prefix=".names-", dir=os.path.dirname(path))
+        with os.fdopen(fd, "w") as f:
+            json.dump({"names": data}, f)
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+        self._names_written = data
 
     def _rows(self, *statuses):
         return [self.store.public(r) for r in self.store.by_status(*statuses)]
@@ -172,6 +221,10 @@ class Enforcer:
                 self._write_groups(want.get("dz_untrusted", set()))
             except OSError as e:
                 errors.append(f"groups file: {e}")
+            try:
+                self._write_names()
+            except OSError as e:
+                errors.append(f"names file: {e}")
             try:
                 if self.unbound.sync(domains):
                     self.store.event(None, "dns_rules_applied", ", ".join(sorted(domains)) or "(none)")

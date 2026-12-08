@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS rules (
     approved REAL, expires REAL, ended REAL, error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rules_status ON rules(status);
+CREATE TABLE IF NOT EXISTS device_names (
+    mac TEXT PRIMARY KEY, name TEXT, updated REAL
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, ts REAL, rule_id INTEGER, event TEXT, detail TEXT
 );
@@ -37,6 +40,17 @@ class Store:
         self.event(cur.lastrowid, "proposed", f"{source}: {description}")
         self.c.commit()
         return cur.lastrowid
+
+    def names(self):
+        return {r["mac"]: r["name"] for r in self.c.execute("SELECT mac, name FROM device_names")}
+
+    def set_name(self, mac, name):
+        if name:
+            self.c.execute("INSERT INTO device_names(mac, name, updated) VALUES(?,?,?) "
+                           "ON CONFLICT(mac) DO UPDATE SET name=excluded.name, updated=excluded.updated",
+                           (mac, name, time.time()))
+        else:
+            self.c.execute("DELETE FROM device_names WHERE mac=?", (mac,))
 
     def get(self, rid):
         return self.c.execute("SELECT * FROM rules WHERE id=?", (rid,)).fetchone()
