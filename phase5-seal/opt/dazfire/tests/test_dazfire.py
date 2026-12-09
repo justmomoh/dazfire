@@ -13,6 +13,14 @@ from dazfire.tail import FileTailer
 from dazfire.untrusted import clean, hostname_flags
 
 
+def eve_ts(offset=0.0):
+    """A Suricata-style timestamp near now. (Fixed dates went stale: alerts older than the
+    30-day retention are pruned, so the 2026-11-08 fixtures failed from 2026-12-08.)"""
+    t = time.time() - 3600 + offset
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int((t % 1) * 1e6):06d}" + \
+        time.strftime("%z", time.localtime(t))
+
+
 class TestUntrusted(unittest.TestCase):
     def test_clean_strips_control_and_invisible(self):
         self.assertEqual(clean("evil\x00\x1b[31mhost\n"), "evil [31mhost")
@@ -102,7 +110,7 @@ journal = no
             f.write(json.dumps({"ts": now, "id.orig_h": "10.10.10.100", "query": "printer.lan.dazfire.home",
                                 "qtype_name": "A", "rcode_name": "NXDOMAIN"}) + "\n")
         with open(f"{self.d}/eve.json", "w") as f:
-            f.write(json.dumps({"timestamp": "2026-11-08T13:46:27.123456-0500", "event_type": "alert",
+            f.write(json.dumps({"timestamp": eve_ts(), "event_type": "alert",
                                 "src_ip": "10.10.10.100", "src_port": 1, "dest_ip": "1.2.3.4", "dest_port": 80,
                                 "proto": "TCP", "alert": {"signature_id": 2100498, "severity": 2,
                                 "signature": "GPL ATTACK_RESPONSE id check returned root",
@@ -141,11 +149,12 @@ journal = no
         with open(f"{self.d}/zeek/conn.log", "w") as f:
             f.write(json.dumps({**base, "ts": now, "orig_l2_addr": "00:0c:29:29:92:7c"}) + "\n")      # LAN worker
             f.write(json.dumps({**base, "ts": now + 0.001, "orig_l2_addr": router_mac}) + "\n")     # IoT worker
-        alert = {"timestamp": "2026-11-08T15:52:36.100000-0500", "event_type": "alert", "community_id": "1:dup",
+        t0 = eve_ts()
+        alert = {"timestamp": t0, "event_type": "alert", "community_id": "1:dup",
                  "src_ip": "10.10.30.100", "dest_ip": "10.10.10.100", "alert": {"signature_id": 2100498}}
         with open(f"{self.d}/eve.json", "w") as f:
             f.write(json.dumps({**alert, "in_iface": "ens35"}) + "\n")
-            f.write(json.dumps({**alert, "in_iface": "ens34", "timestamp": "2026-11-08T15:52:36.100500-0500"}) + "\n")
+            f.write(json.dumps({**alert, "in_iface": "ens34", "timestamp": t0[:23] + "500" + t0[26:]}) + "\n")
         c = Collector(Config(self.cfg_path))
         c.step()
         conn = sqlite3.connect(self.cfg.db)
