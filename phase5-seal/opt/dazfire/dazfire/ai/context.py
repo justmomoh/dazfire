@@ -51,7 +51,9 @@ SEGMENTS = {
                 "the Untrusted GROUP by an approved rule: it can't reach Dazfire's dashboard, SSH or encrypted "
                 "DNS, but it is still on the Trusted network and can reach devices on the same Wi-Fi directly. "
                 "iso = the Isolated port (10.10.50.0/24): internet only, nothing internal in either direction. "
-                "A Guest zone (10.10.40.0/24) is internet-only and is not inventoried.",
+                "guest = the Guest Wi-Fi (10.10.40.0/24): internet only. Guest devices are listed from DHCP "
+                "(name, address, first and last seen) but their traffic is NOT monitored, so no alerts, "
+                "connections or DNS lookups are recorded for them; absence of alerts proves nothing there.",
     "simple": "All devices share one network (10.10.10.0/24, simple mode). lan = the Trusted group; iot = the "
               "Untrusted group, set by an approved rule. Untrusted devices can't reach Dazfire's dashboard or "
               "SSH and can't use encrypted DNS, but devices on the same Wi-Fi can still talk to each other "

@@ -18,6 +18,7 @@ DEFAULTS = {
         "lan_net": "10.10.10.0/24",
         "iot_net": "10.10.30.0/24",
         "iso_net": "10.10.50.0/24",       # Isolated port (0.7): internet only
+        "guest_net": "10.10.40.0/24",     # Guest Wi-Fi (0.11.2): listed from DHCP only, not monitored
         "router_ips": "10.10.10.1,10.10.30.1,10.10.50.1",
         "router_macs": "",
         # simple   = one flat network (any Wi-Fi router in AP mode); groups by MAC
@@ -119,6 +120,7 @@ class Config:
         self.lan_net = ipaddress.ip_network(cp["network"]["lan_net"])
         self.iot_net = ipaddress.ip_network(cp["network"]["iot_net"])
         self.iso_net = ipaddress.ip_network(cp["network"]["iso_net"])
+        self.guest_net = ipaddress.ip_network(cp["network"]["guest_net"])
         self.router_ips = {s.strip() for s in cp["network"]["router_ips"].split(",") if s.strip()}
         # Dazfire's own interface MACs. A packet the router forwards leaves with the
         # ROUTER's MAC as source, so these must never be treated as device MACs.
@@ -192,7 +194,8 @@ class Config:
         self.retention = {k: cp.getint("retention", k) for k in cp["retention"]}
 
     def segment(self, ip):
-        """Return 'lan', 'iot', 'iso' or None for an IP string."""
+        """Return 'lan', 'iot', 'iso', 'guest' or None for an IP string. Guest devices
+        are listed from their DHCP lease only; their traffic isn't captured."""
         try:
             addr = ipaddress.ip_address(ip)
         except (ValueError, TypeError):
@@ -203,4 +206,6 @@ class Config:
             return "iot"
         if addr in self.iso_net:
             return "iso"
+        if addr in self.guest_net:
+            return "guest"
         return None

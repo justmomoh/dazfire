@@ -61,7 +61,7 @@
 
       <section class="card">
         <div class="card-head"><h2>Online now</h2><a href="#/devices" class="more">All devices →</a></div>
-        <p class="hint">Devices seen in the last 15 minutes. Click one for details, to rename it, or to block it.</p>
+        <p class="hint">Devices seen in the last 15 minutes. Click one for details, to rename it, or to block it. Guest Wi-Fi devices are listed but not monitored.</p>
         <table id="home-active" class="clickable"><thead><tr>
           <th>Name</th><th>Network</th><th>IP</th><th>Last seen</th>
         </tr></thead><tbody></tbody></table>
@@ -89,7 +89,7 @@
           <input id="dev-search" type="search" placeholder="Search name, IP or MAC" autocomplete="off">
           <select id="dev-net" aria-label="Network">
             <option value="">All networks</option><option value="lan">Trusted</option>
-            <option value="iot">Untrusted</option><option value="iso">Isolated</option>
+            <option value="iot">Untrusted</option><option value="iso">Isolated</option><option value="guest">Guest</option>
           </select>
           <span id="dev-count" class="muted"></span>
         </div>
@@ -142,7 +142,7 @@
           </select>
           <span id="al-count" class="muted"></span>
         </div>
-        <table id="alerts"><thead><tr><th>Time</th><th>Sev</th><th>Alert</th><th>From</th><th>To</th><th></th></tr></thead><tbody></tbody></table>
+        <table id="alerts"><thead><tr><th>Time</th><th>Sev</th><th>Alert</th><th>Device</th><th>Connection</th><th></th></tr></thead><tbody></tbody></table>
       </section>
     </div>
 
@@ -155,7 +155,7 @@
           <input id="fw-search" type="search" placeholder="Search device or address" autocomplete="off">
           <span id="fw-count" class="muted"></span>
         </div>
-        <table id="fw"><thead><tr><th>Time</th><th>Why</th><th>From</th><th>To</th><th>Proto</th></tr></thead><tbody></tbody></table>
+        <table id="fw"><thead><tr><th>Time</th><th>Why</th><th>From</th><th>To</th><th>Proto</th><th></th></tr></thead><tbody></tbody></table>
       </section>
     </div>
 
@@ -168,7 +168,7 @@
           <a href="#/dns" data-view="doh">Bypass attempts blocked</a>
           <a href="#/dns/seen" data-view="doh_seen">Seen on Trusted</a>
         </div>
-        <table id="dohtab"><thead><tr><th>Time</th><th>Device</th><th>Encrypted-DNS server</th><th>Port</th></tr></thead><tbody></tbody></table>
+        <table id="dohtab"><thead><tr><th>Time</th><th>Device</th><th>Encrypted-DNS server</th><th>Port</th><th></th></tr></thead><tbody></tbody></table>
       </section>
     </div>
 

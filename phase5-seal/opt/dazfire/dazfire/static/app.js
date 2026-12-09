@@ -86,7 +86,7 @@ function fill(tableSel, rows, emptyText) {
 }
 function head(sel, names) { $(sel).replaceChildren(...names.map((n) => el("th", n))); }
 
-const ZONE_NAMES = { lan: "Trusted", iot: "Untrusted", iso: "Isolated" };
+const ZONE_NAMES = { lan: "Trusted", iot: "Untrusted", iso: "Isolated", guest: "Guest" };
 function segBadge(seg) { return el("span", ZONE_NAMES[seg] || seg || "?", "seg " + (seg || "")); }
 
 function hostCell(name, flags) {
@@ -115,6 +115,49 @@ function statusCell(d) {
   return d.online ? el("span", "online", "dot on") : el("span", "seen " + ago(d.last_seen), "dot");
 }
 function goDevice(mac) { location.hash = "#/device/" + encodeURIComponent(mac); }
+
+// 0.11.2: "Block…" menu wherever a device appears. It always acts on the device's MAC
+// (taken from the alert or block record itself), never on whatever has the IP now.
+async function proposeFor(mac, type) {
+  location.hash = "#/rules";
+  try {
+    await post("/api/rules/manual", { type, mac });
+    await loadRules(true);
+  } catch (e) {
+    $("#rule-ai").replaceChildren(el("div", "Could not propose: " + e.message, "ai-warn"));
+  }
+}
+function blockMenu(mac, label) {
+  if (!mac) return el("span", "", "muted");
+  const d = el("details", null, "act");
+  const s = el("summary", "Block…");
+  s.title = "Block " + (label || mac) + " (MAC " + mac + ")";
+  d.append(s);
+  const menu = el("div", null, "act-menu");
+  menu.append(el("div", (label || "This device") + " · " + mac, "act-who"));
+  const b1 = el("button", "Block internet", "small ghost");
+  b1.addEventListener("click", () => proposeFor(mac, "block_device_internet"));
+  const b2 = el("button", "Quarantine", "small ghost");
+  b2.addEventListener("click", () => proposeFor(mac, "quarantine_device"));
+  menu.append(b1, b2, link("Open device", "#/device/" + encodeURIComponent(mac), "small"));
+  menu.append(el("div", "Nothing changes until you approve it with your PIN.", "act-note"));
+  d.append(menu);
+  d.addEventListener("click", (ev) => ev.stopPropagation());   // don't open the row behind it
+  // Tables scroll sideways on phones, which would clip a normal drop-down, so the menu
+  // floats above the page next to its button (and opens upwards near the bottom).
+  d.addEventListener("toggle", () => {
+    if (!d.open) return;
+    $$("details.act[open]").forEach((o) => { if (o !== d) o.removeAttribute("open"); });
+    const r = s.getBoundingClientRect();
+    const w = 240, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
+    menu.style.top = (r.bottom + h + 8 > window.innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+  });
+  return d;
+}
+window.addEventListener("scroll", () => $$("details.act[open]").forEach((d) => d.removeAttribute("open")), true);
+// close any open Block menu when clicking elsewhere
+document.addEventListener("click", () => $$("details.act[open]").forEach((d) => d.removeAttribute("open")));
 
 // Firewall log tags in plain English
 const FW_WHY = {
@@ -248,11 +291,11 @@ function renderDevices() {
   const view = devRows.length ? devRows[0]._view : (DEV_VIEWS[route.arg] ? route.arg : "seen");
   let trs;
   if (view === "flagged") {
-    head("#dev-head", ["Name", "Network", "IP", "Why", "Status"]);
+    head("#dev-head", ["Name", "Network", "IP", "Why", "Status", ""]);
     trs = fill("#devices", rows.map((d) => {
       const ul = el("ul", null, "reasons");
       d.reasons.forEach((r) => ul.append(el("li", r)));
-      return [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), ul, statusCell(d)];
+      return [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), ul, statusCell(d), blockMenu(d.mac, devName(d))];
     }), "Nothing needs a look in the " + RANGE_NAMES[rangeH()] + ".");
   } else if (view === "new") {
     head("#dev-head", ["Name", "Network", "IP", "MAC", "Joined", "Status"]);
@@ -302,13 +345,17 @@ async function loadDevice() {
   $("#dev-untrust").classList.toggle("hidden", dev.segment !== "lan");
   $("#dev-forget").classList.toggle("hidden", (dev.last_seen || 0) > Date.now() / 1000 - 3600);
   $("#detail-title").textContent = devName(dev);
-  $("#detail-sub").textContent = dev.name
+  $("#detail-sub").textContent = (dev.name
     ? "Your name for it. The device calls itself: " + (dev.hostname || "(nothing)")
-    : "Name chosen by the device itself. Give it your own with Rename.";
+    : "Name chosen by the device itself. Give it your own with Rename.") +
+    (dev.segment === "guest" ? " Guest Wi-Fi: Dazfire lists who joins but doesn't monitor what guests do, so there are no alerts or traffic records here." : "") +
+    (!dev.ip ? " Offline: blocking still works, by its MAC, and takes effect when it comes back." : "");
   $("#detail-facts").replaceChildren(
     fact("Network", segBadge(dev.segment)), fact("IP", ipText(dev.ip)), fact("MAC", dev.mac),
     fact("Status", statusCell(dev)), fact("First seen", clock(dev.first_seen)), fact("Last seen", clock(dev.last_seen)),
-    fact("Sent / received", fmtBytes(dev.bytes_out) + " / " + fmtBytes(dev.bytes_in)));
+    fact("Sent / received", fmtBytes(dev.bytes_out) + " / " + fmtBytes(dev.bytes_in)),
+    fact("Addresses used", (d.addresses || []).length
+      ? d.addresses.map((a) => a.ip + " (" + ago(a.last_seen) + ")").join(", ") : "—"));
   fill("#d-dest", d.top_destinations.map((r) => [mono(r.dst_ip), r.dst_port, r.service || r.proto, r.flows, fmtBytes(r.bytes)]));
   fill("#d-dns", d.dns.map((r) => [mono(r.query), r.rcode, r.n]));
   fill("#d-alerts", d.alerts.map((r) => [clock(r.ts), r.signature, sevCell(r.severity)]), "No alerts");
@@ -392,12 +439,15 @@ function renderAlerts() {
   const q = $("#al-search").value.trim().toLowerCase();
   const sev = parseInt($("#al-sev").value, 10);
   const rows = alertRows.filter((a) => (!sev || (a.severity && a.severity <= sev)) &&
-    (!q || [a.signature, a.src_ip, a.dst_ip, a.category].some((v) => (v || "").toLowerCase().includes(q))));
+    (!q || [a.signature, a.src_ip, a.dst_ip, a.category, a.name, a.hostname, a.mac].some((v) => (v || "").toLowerCase().includes(q))));
   fill("#alerts", rows.map((a) => {
     const b = el("button", "Explain", "small");
     b.addEventListener("click", () => aiRun("/api/ai/explain-alert", { id: a.id }, "Alert: " + a.signature, b));
-    return [clock(a.ts), sevCell(a.severity), a.signature,
-      mono(a.src_ip + (a.src_port ? ":" + a.src_port : "")), mono(a.dst_ip + (a.dst_port ? ":" + a.dst_port : "")), b];
+    const who = a.mac ? link(devName(a), "#/device/" + encodeURIComponent(a.mac)) : el("span", "—", "muted");
+    const acts = el("span", null, "btns");
+    acts.append(b, blockMenu(a.mac, devName(a)));
+    return [clock(a.ts), sevCell(a.severity), a.signature, who,
+      mono(a.src_ip + (a.src_port ? ":" + a.src_port : "") + " → " + a.dst_ip + (a.dst_port ? ":" + a.dst_port : "")), acts];
   }), "No security alerts in the " + RANGE_NAMES[rangeH()] + ".");
   $("#al-count").textContent = rows.length + " shown" + (alertRows.length >= 500 ? " (newest 500)" : "");
 }
@@ -413,7 +463,8 @@ async function loadBlocks() {
 function renderBlocks() {
   const q = $("#fw-search").value.trim().toLowerCase();
   const rows = fwRows.filter((f) => !q || [f.name, f.hostname, f.src_ip, f.dst_ip, f.mac].some((v) => (v || "").toLowerCase().includes(q)));
-  fill("#fw", rows.map((f) => [clock(f.ts), fwWhy(f.prefix), fwFrom(f), mono((f.dst_ip || "?") + (f.dst_port ? ":" + f.dst_port : "")), f.proto]),
+  fill("#fw", rows.map((f) => [clock(f.ts), fwWhy(f.prefix), fwFrom(f), mono((f.dst_ip || "?") + (f.dst_port ? ":" + f.dst_port : "")), f.proto,
+    blockMenu(f.mac, f.name || f.hostname)]),
     "Nothing blocked in the " + RANGE_NAMES[rangeH()] + ".");
   $("#fw-count").textContent = rows.length + " shown" + (fwRows.length >= 500 ? " (newest 500)" : "");
 }
@@ -424,7 +475,7 @@ async function loadDns() {
   const view = route.arg === "seen" ? "doh_seen" : "doh";
   for (const a of $$("#dns-views a")) a.classList.toggle("active", a.dataset.view === view);
   const rows = await api(withRange("/api/fw?kind=" + view + "&limit=500"));
-  fill("#dohtab", rows.map((f) => [clock(f.ts), fwFrom(f), mono(f.dst_ip), f.dst_port]),
+  fill("#dohtab", rows.map((f) => [clock(f.ts), fwFrom(f), mono(f.dst_ip), f.dst_port, blockMenu(f.mac, f.name || f.hostname)]),
     view === "doh" ? "No bypass attempts in the " + RANGE_NAMES[rangeH()] + "."
                    : "No encrypted DNS seen on Trusted in the " + RANGE_NAMES[rangeH()] + ".");
 }
@@ -727,6 +778,7 @@ async function loadNoisy() {
       b.addEventListener("click", () => tuneRule(g, "suppress"));
       btns.append(b);
     }
+    if (g.mac) btns.append(blockMenu(g.mac, devName(g)));
     const keep = el("button", "Keep", "small ghost");
     keep.title = "Leave it as is; hide this row for 7 days (this browser)";
     keep.addEventListener("click", () => { keepRow(g.sid + "|" + (g.mac || "")); loadNoisy(); });

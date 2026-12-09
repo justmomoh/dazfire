@@ -34,9 +34,15 @@ CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY,
     ts REAL, community_id TEXT, iface TEXT,
     src_ip TEXT, src_port INTEGER, dst_ip TEXT, dst_port INTEGER, proto TEXT,
-    signature_id INTEGER, signature TEXT, category TEXT, severity INTEGER, action TEXT
+    signature_id INTEGER, signature TEXT, category TEXT, severity INTEGER, action TEXT,
+    mac TEXT              -- 0.11.2: the home device involved, from the packet's own MAC when logged
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(ts);
+CREATE TABLE IF NOT EXISTS ip_history (   -- 0.11.2: which device had which address, and when
+    mac TEXT, ip TEXT, first_seen REAL, last_seen REAL
+);
+CREATE INDEX IF NOT EXISTS idx_iph_ip ON ip_history(ip, first_seen);
+CREATE INDEX IF NOT EXISTS idx_iph_mac ON ip_history(mac, first_seen);
 CREATE INDEX IF NOT EXISTS idx_alerts_cid ON alerts(community_id);
 CREATE TABLE IF NOT EXISTS fw_events (
     id INTEGER PRIMARY KEY,
@@ -58,6 +64,10 @@ def connect_rw(path):
     if "name" not in cols:  # 0.11 upgrade
         conn.execute("ALTER TABLE devices ADD COLUMN name TEXT")
         conn.commit()
+    if "mac" not in {r[1] for r in conn.execute("PRAGMA table_info(alerts)")}:  # 0.11.2 upgrade
+        conn.execute("ALTER TABLE alerts ADD COLUMN mac TEXT")
+        conn.commit()
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_alerts_mac ON alerts(mac, ts)")
     return conn
 
 

@@ -180,3 +180,17 @@ ul.reasons { margin: 0; padding-left: 16px; font-size: 12px; }
   .filters input { flex: 1 1 100%; }
   .facts { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* 0.11.2: Block… menu and the Guest network */
+.seg.guest { background: rgba(148,163,184,.15); color: #cbd5e1; }
+details.act { position: relative; display: inline-block; }
+details.act > summary { list-style: none; cursor: pointer; font-size: 12px; font-weight: 600; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 6px; color: var(--muted); white-space: nowrap; }
+details.act > summary::-webkit-details-marker { display: none; }
+details.act[open] > summary, details.act > summary:hover { color: var(--text); border-color: var(--accent); }
+.act-menu { position: fixed; z-index: 20; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: grid; gap: 6px; width: 240px; box-sizing: border-box;
+  box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.act-menu .act-who { font-size: 11px; color: var(--muted); word-break: break-all; }
+.act-menu .act-note { font-size: 11px; color: var(--muted); }
+.act-menu a { font-size: 12px; text-decoration: none; padding: 2px 0; }

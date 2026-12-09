@@ -194,6 +194,35 @@ class Collector:
                  last_seen=MAX(devices.last_seen, excluded.last_seen)""",
             (mac, ip, hostname, flags, seg, ts, ts, lease_expire),
         )
+        if ip:
+            self._note_ip(mac, ip, ts)
+
+    def _note_ip(self, mac, ip, ts):
+        """Address history: one row per stretch of time a device held an address."""
+        row = self.conn.execute("SELECT rowid, ip, last_seen FROM ip_history WHERE mac=? "
+                                "ORDER BY first_seen DESC LIMIT 1", (mac,)).fetchone()
+        if row and row[1] == ip:
+            if ts > (row[2] or 0):
+                self.conn.execute("UPDATE ip_history SET last_seen=? WHERE rowid=?", (ts, row[0]))
+        else:
+            self.conn.execute("INSERT INTO ip_history(mac, ip, first_seen, last_seen) VALUES(?,?,?,?)",
+                              (mac, ip, ts, ts))
+
+    def _alert_mac(self, r, src, dst):
+        """The home device in an alert. Suricata logs each packet's MACs (capture.sh turns
+        that on); the home side is the one whose IP is on a Dazfire network and whose MAC
+        isn't Dazfire's own. Without logged MACs, the device holding the IP right now."""
+        eth = r.get("ether") if isinstance(r.get("ether"), dict) else {}
+        for ip, m in ((src, eth.get("src_mac")), (dst, eth.get("dest_mac"))):
+            m = _mac(m) if isinstance(m, str) else None
+            if m and self.cfg.segment(ip) and m not in self.cfg.router_macs:
+                return m
+        for ip in (src, dst):
+            if self.cfg.segment(ip):
+                found = self._ip_to_mac(ip)
+                if found:
+                    return found
+        return None
 
     # ---------------- Kea DHCP leases ----------------
     def ingest_leases(self):
@@ -298,15 +327,17 @@ class Collector:
             ts, cid, sid = _iso_ts(r.get("timestamp")), clean(r.get("community_id"), 64), _int(a.get("signature_id"))
             if self._seen_twice("alerts", cid, ts, "AND signature_id=?", (sid,)):
                 continue
+            src, dst = clean(r.get("src_ip"), 45), clean(r.get("dest_ip"), 45)
             self.conn.execute(
                 """INSERT INTO alerts(ts, community_id, iface, src_ip, src_port, dst_ip, dst_port,
-                                      proto, signature_id, signature, category, severity, action)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                      proto, signature_id, signature, category, severity, action, mac)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (ts, cid,
-                 clean(r.get("in_iface"), 16), clean(r.get("src_ip"), 45), _int(r.get("src_port")),
-                 clean(r.get("dest_ip"), 45), _int(r.get("dest_port")), clean(r.get("proto"), 8),
+                 clean(r.get("in_iface"), 16), src, _int(r.get("src_port")),
+                 dst, _int(r.get("dest_port")), clean(r.get("proto"), 8),
                  sid, clean(a.get("signature"), 256),
-                 clean(a.get("category"), 128), _int(a.get("severity")), clean(a.get("action"), 16)),
+                 clean(a.get("category"), 128), _int(a.get("severity")), clean(a.get("action"), 16),
+                 self._alert_mac(r, src, dst)),
             )
 
     # ---------------- nftables drops (kernel journal) ----------------
@@ -359,6 +390,8 @@ class Collector:
         for table, days in (("flows", r["flows_days"]), ("dns", r["dns_days"]),
                             ("alerts", r["alerts_days"]), ("fw_events", r["fw_days"])):
             self.conn.execute(f"DELETE FROM {table} WHERE ts < ?", (now - days * 86400,))
+        keep = 2 * max(r["alerts_days"], r["fw_days"])   # long enough to explain any stored alert
+        self.conn.execute("DELETE FROM ip_history WHERE last_seen < ?", (now - keep * 86400,))
         self.conn.commit()
         self.last_retention = now
 

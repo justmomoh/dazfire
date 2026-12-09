@@ -80,6 +80,7 @@ install -d -m 0755 /etc/suricata/dazfire
 HOME_NET=$(IFS=,; echo "${NETS[*]}")
 SURI_ARGS=(--include /etc/suricata/dazfire-capture.yaml
            --set "outputs.1.eve-log.community-id=true"
+           --set "outputs.1.eve-log.ethernet=yes"
            --set "vars.address-groups.HOME_NET=[$HOME_NET]")
 mkdir -p /etc/systemd/system/suricata.service.d
 {

@@ -75,6 +75,8 @@ def _tune(conn, intent, cfg):
     else:
         dev = _device(conn, mac, cfg.router_macs)
         ip = dev["ip"]
+        if not ip:
+            raise Invalid("this device has no current address; alert tuning needs one")
         n_src = conn.execute("SELECT COUNT(*) FROM alerts WHERE signature_id=? AND src_ip=?", (sid, ip)).fetchone()[0]
         n_dst = conn.execute("SELECT COUNT(*) FROM alerts WHERE signature_id=? AND dst_ip=?", (sid, ip)).fetchone()[0]
         if n_src + n_dst == 0:
@@ -93,9 +95,10 @@ def _device(conn, mac, router_macs):
     row = conn.execute("SELECT mac, ip, hostname, segment, name FROM devices WHERE mac=?", (mac,)).fetchone()
     if not row:
         raise Invalid(f"no known device with MAC {mac}")
-    if not row[1]:
-        raise Invalid(f"device {mac} has no current IP address (offline, its address now used by another device)")
-    return {"mac": row[0], "ip": row[1], "hostname": row[2] or "", "segment": row[3], "name": row[4] or ""}
+    # 0.11.2: an offline device (no current address) can still be blocked ahead of time:
+    # quarantine, block-internet and Untrusted all match the MAC, not the IP.
+    return {"mac": row[0], "ip": row[1] or "", "hostname": row[2] or "", "segment": row[3] or "lan",
+            "name": row[4] or ""}
 
 
 def _who(d):
@@ -232,7 +235,11 @@ def _days_text(days):
     return "on " + ", ".join(d.capitalize() for d in days)
 
 
-ZONE_NAMES = {"lan": "TRUSTED", "iot": "UNTRUSTED", "iso": "ISOLATED"}
+ZONE_NAMES = {"lan": "TRUSTED", "iot": "UNTRUSTED", "iso": "ISOLATED", "guest": "GUEST"}
+
+
+def _where(d):
+    return f'at {d["ip"]}' if d.get("ip") else "(offline now, no current address)"
 
 
 def describe(rtype, params, minutes, sched):
@@ -240,7 +247,7 @@ def describe(rtype, params, minutes, sched):
     if rtype in DEVICE_TYPES:
         d = params["device"]
         who = ((_who(d) + " ") if _who(d) else "unnamed device ") + \
-              f'at {d["ip"]}, MAC {d["mac"]}, {ZONE_NAMES.get(d["segment"], d["segment"].upper())} zone'
+              f'{_where(d)}, MAC {d["mac"]}, {ZONE_NAMES.get(d["segment"], d["segment"].upper())} zone'
         if rtype == "quarantine_device":
             what = f"Quarantine {who}: drop ALL of its traffic through Dazfire, including existing connections"
         elif rtype == "block_device_internet":
@@ -253,8 +260,8 @@ def describe(rtype, params, minutes, sched):
         sig = f'IDS alert {params["sid"]} "{params["signature"]}"'
         if params["action"] == "suppress":
             what = (f'Stop recording {sig} for '
-                    + (f'{_who(d)} at {d["ip"]}, MAC {d["mac"]}' if d and _who(d)
-                       else f'the device at {d["ip"]}, MAC {d["mac"]}' if d else "every device"))
+                    + (f'{_who(d)} {_where(d)}, MAC {d["mac"]}' if d and _who(d)
+                       else f'the device {_where(d)}, MAC {d["mac"]}' if d else "every device"))
         else:
             what = f"Limit {sig} to at most one alert per hour per device"
     elif rtype == "block_domain":

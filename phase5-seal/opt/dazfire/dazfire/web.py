@@ -165,40 +165,43 @@ class Api:
         now = time.time()
         with self.conn() as c:
             rows = c.execute(
-                "SELECT signature_id, signature, MIN(severity) AS sev, src_ip, dst_ip, COUNT(*) AS n, "
+                "SELECT signature_id, signature, MIN(severity) AS sev, src_ip, dst_ip, mac, COUNT(*) AS n, "
                 "SUM(ts > ?) AS n1h, MAX(id) AS last_id, MAX(ts) AS last_ts FROM alerts WHERE ts > ? "
-                "GROUP BY signature_id, src_ip, dst_ip", (now - 3600, now - 86400)).fetchall()
+                "GROUP BY signature_id, src_ip, dst_ip, mac", (now - 3600, now - 86400)).fetchall()
             groups = {}
             for r in rows:
                 sid = r["signature_id"]
                 if sid is None:
                     continue
                 if sid in ENGINE_SIDS:
-                    ip = None
-                elif self.cfg.segment(r["src_ip"]):
-                    ip = r["src_ip"]
-                elif self.cfg.segment(r["dst_ip"]):
-                    ip = r["dst_ip"]
+                    ip, mac = None, None
                 else:
-                    continue
-                g = groups.setdefault((sid, ip), {"sid": sid, "signature": r["signature"], "severity": r["sev"],
-                                                  "ip": ip, "count_24h": 0, "count_1h": 0, "last_id": 0, "last_ts": 0})
+                    ip = r["src_ip"] if self.cfg.segment(r["src_ip"]) else \
+                        r["dst_ip"] if self.cfg.segment(r["dst_ip"]) else None
+                    # 0.11.2: the MAC stored with the alert names the device, even if the IP moved since
+                    mac = r["mac"] or (self._owner(c, ip) if ip else None)
+                    if not mac:
+                        continue
+                g = groups.setdefault((sid, mac), {"sid": sid, "signature": r["signature"], "severity": r["sev"],
+                                                   "ip": ip, "count_24h": 0, "count_1h": 0, "last_id": 0, "last_ts": 0})
                 g["count_24h"] += r["n"]
                 g["count_1h"] += r["n1h"] or 0
                 g["last_id"], g["last_ts"] = max(g["last_id"], r["last_id"]), max(g["last_ts"], r["last_ts"])
                 if r["sev"] is not None and (g["severity"] is None or r["sev"] < g["severity"]):
                     g["severity"] = r["sev"]
             out = []
-            for (sid, ip), g in groups.items():
+            for (sid, mac), g in groups.items():
                 if g["count_24h"] < self.cfg.noisy_per_day and g["count_1h"] < self.cfg.noisy_per_hour:
                     continue
-                dev = c.execute("SELECT mac, hostname, name, segment FROM devices WHERE ip=? "
-                                "ORDER BY last_seen DESC LIMIT 1", (ip,)).fetchone() if ip else None
+                dev = c.execute("SELECT mac, ip, hostname, name, segment FROM devices WHERE mac=?",
+                                (mac,)).fetchone() if mac else None
                 g["mac"] = dev["mac"] if dev else None
                 g["hostname"] = dev["hostname"] if dev else None
                 g["name"] = dev["name"] if dev else None
                 g["segment"] = dev["segment"] if dev else None
-                if ip and not dev:
+                if dev:
+                    g["ip"] = dev["ip"] or g["ip"]
+                if mac and not dev:
                     continue
                 if (sid, g["mac"]) in tuned or (sid, "limit") in tuned:
                     continue
@@ -241,13 +244,13 @@ class Api:
             reasons = []
             if d["hostname_flags"]:
                 reasons.append("odd device name: " + d["hostname_flags"].replace("_", " ").replace(",", ", "))
-            if d["ip"]:
-                n, top = c.execute("SELECT COUNT(*), MIN(severity) FROM alerts WHERE ts >= ? AND severity <= 2 "
-                                   "AND (src_ip=? OR dst_ip=?)", (since, d["ip"], d["ip"])).fetchone()
-                if n:
-                    reasons.append(f"{n} serious IDS alert{'s' if n != 1 else ''}"
-                                   + (" (highest: severity 1)" if top == 1 else ""))
-            n = c.execute("SELECT COUNT(*) FROM fw_events WHERE ts >= ? AND (mac=? OR (src_ip=? AND src_ip IS NOT NULL)) "
+            n, top = c.execute("SELECT COUNT(*), MIN(severity) FROM alerts WHERE ts >= ? AND severity <= 2 "
+                               "AND (mac=? OR (mac IS NULL AND (src_ip=? OR dst_ip=?)))",
+                               (since, d["mac"], d["ip"], d["ip"])).fetchone()
+            if n:
+                reasons.append(f"{n} serious IDS alert{'s' if n != 1 else ''}"
+                               + (" (highest: severity 1)" if top == 1 else ""))
+            n = c.execute("SELECT COUNT(*) FROM fw_events WHERE ts >= ? AND (mac=? OR (mac IS NULL AND src_ip=?)) "
                           "AND prefix NOT IN ('dz-doh-seen','dz-dot-seen')", (since, d["mac"], d["ip"])).fetchone()[0]
             if n:
                 reasons.append(f"{n} blocked by the firewall")
@@ -257,6 +260,17 @@ class Api:
                 row["online"] = (d["last_seen"] or 0) > time.time() - ACTIVE_S
                 out[d["mac"]] = row
         return list(out.values())
+
+    @staticmethod
+    def _owner(c, ip, ts=None):
+        """The device that had `ip` (at time ts, from the address history; else now)."""
+        if ts is not None:
+            r = c.execute("SELECT mac FROM ip_history WHERE ip=? AND first_seen <= ? "
+                          "ORDER BY first_seen DESC LIMIT 1", (ip, ts + 60)).fetchone()
+            if r:
+                return r[0]
+        r = c.execute("SELECT mac FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1", (ip,)).fetchone()
+        return r[0] if r else None
 
     def device(self, qs):
         mac = (qs.get("mac", [""])[0]).lower()
@@ -279,18 +293,36 @@ class Api:
                     "GROUP BY query, rcode ORDER BY n DESC LIMIT 20", (ip, day))),
                 "alerts": _rows(c.execute(
                     "SELECT ts, signature, severity, dst_ip, dst_port FROM alerts "
-                    "WHERE (src_ip=? OR dst_ip=?) AND ts>? ORDER BY ts DESC LIMIT 20", (ip, ip, day))),
+                    "WHERE (mac=? OR (mac IS NULL AND (src_ip=? OR dst_ip=?))) AND ts>? "
+                    "ORDER BY ts DESC LIMIT 20", (mac, ip, ip, day))),
+                "addresses": _rows(c.execute(
+                    "SELECT ip, first_seen, last_seen FROM ip_history WHERE mac=? "
+                    "ORDER BY first_seen DESC LIMIT 10", (mac,))),
                 "fw_drops": _rows(c.execute(
                     "SELECT ts, prefix, dst_ip, proto, dst_port FROM fw_events "
                     "WHERE (mac=? OR src_ip=?) AND ts>? ORDER BY ts DESC LIMIT 20", (mac, ip, day))),
             }
 
     def alerts(self, qs):
+        """Each alert with the home device involved: the MAC stored with it, or for older
+        alerts the device that held the address at the time (address history)."""
         with self.conn() as c:
-            return _rows(c.execute(
+            rows = _rows(c.execute(
                 "SELECT id, ts, src_ip, src_port, dst_ip, dst_port, proto, signature_id, signature, "
-                "category, severity, iface FROM alerts WHERE ts > ? ORDER BY ts DESC LIMIT ?",
+                "category, severity, iface, mac FROM alerts WHERE ts > ? ORDER BY ts DESC LIMIT ?",
                 (_since(qs), _limit(qs))))
+            devs = {}
+            for a in rows:
+                if not a["mac"]:
+                    ip = a["src_ip"] if self.cfg.segment(a["src_ip"]) else \
+                        a["dst_ip"] if self.cfg.segment(a["dst_ip"]) else None
+                    a["mac"] = self._owner(c, ip, a["ts"]) if ip else None
+                if a["mac"] and a["mac"] not in devs:
+                    devs[a["mac"]] = c.execute("SELECT name, hostname FROM devices WHERE mac=?",
+                                               (a["mac"],)).fetchone()
+                d = devs.get(a["mac"])
+                a["name"], a["hostname"] = (d["name"], d["hostname"]) if d else (None, None)
+            return rows
 
     def fw(self, qs):
         kind = qs.get("kind", [""])[0]

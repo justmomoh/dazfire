@@ -312,3 +312,11 @@ When a device left, its IP went back to DHCP. The next device to get that addres
 - **Rules have their own page,** with a badge on the tab when something is waiting for approval. Proposing a block from a device page takes you there.
 - Firewall block reasons are in plain English ("Not allowed between networks", "Internet blocked (your rule)"). Connections, DNS lookups and the top-destination tables moved to the Protection page.
 - Tests: 134 unit tests.
+
+### 0.11.2: block from anywhere, by MAC
+
+- **Block… menu** on security alerts, blocked connections, encrypted-DNS events, noisy alerts and the *Need a look* list: *Block internet*, *Quarantine* or *Open device*. It names the device and its MAC, and nothing changes until you approve with your PIN.
+- **Alerts remember the device.** Suricata now logs each packet's MAC addresses (`capture.sh` turns on `eve-log.ethernet`), and Dazfire stores the home device's MAC with every alert. Blocking from an alert targets the device that triggered it, even if its IP has since moved to another device. The Security alerts page has a Device column.
+- **Address history.** Dazfire remembers which device had which IP and when. Older alerts (recorded before this version) are matched to the device that held the address at the time, and each device page lists the addresses it has used.
+- **Offline devices can be blocked ahead of time.** Blocks match the MAC, so a device with no current address can be quarantined or cut off now, and the rule applies when it returns. The rule wording says "offline now, no current address". (Alert tuning still needs a current address.)
+- **Guest Wi-Fi devices are listed** from DHCP (name, address, first and last seen) as *Guest*. Their traffic still isn't monitored, so no extra CPU and no records of what visitors do. New guest devices don't send phone notifications.

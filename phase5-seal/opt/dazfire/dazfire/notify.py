@@ -35,7 +35,7 @@ from . import db
 from .config import Config
 
 log = logging.getLogger("dazfire.notify")
-ZONES = {"lan": "Trusted", "iot": "Untrusted", "iso": "Isolated"}
+ZONES = {"lan": "Trusted", "iot": "Untrusted", "iso": "Isolated", "guest": "Guest"}
 SERVICES = ("nftables", "unbound", "kea-dhcp4-server", "suricata", "zeek",
             "dazfire-collector", "dazfire-enforcer", "dazfire-ai", "dazfire-web")
 MAX_AGE = 24 * 3600
@@ -120,6 +120,8 @@ class Notifier:
                 rows = c.execute("SELECT mac, ip, hostname, name, segment, first_seen FROM devices WHERE first_seen > ? "
                                  "ORDER BY first_seen", (s["device_ts"],)).fetchall()
                 for r in rows:
+                    if r["segment"] == "guest":
+                        continue   # visitors come and go: listed on the dashboard, no phone alert
                     zone = ZONES.get(r["segment"], "home")
                     ev.append({"kind": "new_device", "ts": now, "urgent": False, "priority": 3,
                                "line": f"New device on the {zone} network" if minimal else

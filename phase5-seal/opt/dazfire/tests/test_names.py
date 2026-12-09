@@ -86,13 +86,16 @@ class TestRename(unittest.TestCase):
         self.assertIn('"Office PC" (your name for it)', p["description"])
         self.assertNotIn("device-supplied", p["description"])
 
-    def test_offline_device_without_ip_refused_for_rules(self):
+    def test_offline_device_can_be_blocked_ahead(self):
+        """0.11.2: blocks match the MAC, so a device with no current address can be blocked."""
         c = db.connect_rw(self.cfg.db)
         c.execute("UPDATE devices SET ip=NULL WHERE mac=?", (LAN_MAC,))
         c.commit()
-        with self.assertRaises(Refused) as cm:
-            self.enf.propose({"type": "quarantine_device", "mac": LAN_MAC}, "manual")
-        self.assertIn("no current IP", str(cm.exception))
+        p = self.enf.propose({"type": "quarantine_device", "mac": LAN_MAC}, "manual")
+        self.assertIn("(offline now, no current address)", p["description"])
+        self.assertIn(LAN_MAC, p["description"])
+        self.enf.approve(p["id"], "246810")
+        self.assertIn(LAN_MAC, self.enf.nft.sets["dz_quarantine"])
 
 
 class TestCollectorNamesAndIps(unittest.TestCase):
@@ -312,3 +315,94 @@ class TestPagesApi(TestCollectorNamesAndIps):
         self.assertTrue(all(d["online"] for d in act))
         new = api.devices({"new": ["1"], "hours": ["1"]})["devices"]
         self.assertEqual({d["mac"] for d in new}, {OLD, NEW})
+
+
+class TestStep2b(TestCollectorNamesAndIps):
+    """0.11.2: alerts carry the device's MAC, address history, Guest devices listed."""
+    def eve(self, **kw):
+        r = {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000000%z"), "event_type": "alert",
+             "src_ip": "10.10.10.120", "src_port": 5, "dest_ip": "1.2.3.4", "dest_port": 443, "proto": "TCP",
+             "alert": {"signature_id": 2027758, "signature": "ET INFO test", "severity": 2}}
+        r.update(kw)
+        with open(f"{self.d}/eve.json", "a") as f:
+            f.write(json.dumps(r) + "\n")
+
+    def test_alert_mac_from_packet_survives_ip_move(self):
+        self.leases(("10.10.10.120", OLD, "tablet", self.now + 7000))
+        col = Collector(self.cfg)
+        col.step()
+        # Suricata logged the MACs; the home side is the source here
+        self.eve(ether={"src_mac": OLD.upper(), "dest_mac": "02:00:00:00:00:01"})
+        col.step()
+        # the address then moves to another device
+        self.leases(("10.10.10.120", NEW, "phone", self.now + 7100))
+        col.step()
+        c = sqlite3.connect(self.cfg.db)
+        self.assertEqual(c.execute("SELECT mac FROM alerts").fetchone()[0], OLD)
+        a = Api(self.cfg).alerts({"hours": ["24"]})
+        self.assertEqual((a[0]["mac"], a[0]["hostname"]), (OLD, "tablet"))
+
+    def test_router_mac_never_chosen_and_fallback_to_owner(self):
+        with open(f"{self.d}/c.conf", "a") as f:
+            f.write("[network]\nrouter_macs = 02:00:00:00:00:01\n")
+        self.cfg = Config(f"{self.d}/c.conf")
+        self.leases(("10.10.10.120", OLD, "tablet", self.now + 7000))
+        col = Collector(self.cfg)
+        col.step()
+        # inbound alert: home device is the destination; Dazfire's own MAC is the source
+        self.eve(src_ip="45.1.1.1", dest_ip="10.10.10.120", ether={"src_mac": "02:00:00:00:00:01", "dest_mac": OLD})
+        self.eve(alert={"signature_id": 2, "signature": "no ether logged", "severity": 3})   # older Suricata output
+        col.step()
+        c = sqlite3.connect(self.cfg.db)
+        self.assertEqual([r[0] for r in c.execute("SELECT mac FROM alerts ORDER BY id")], [OLD, OLD])
+
+    def test_address_history_answers_who_had_it(self):
+        self.leases(("10.10.10.120", OLD, "tablet", self.now - 50000))
+        col = Collector(self.cfg)
+        col.step()
+        self.leases(("10.10.10.120", OLD, "tablet", self.now - 50000),
+                    ("10.10.10.120", NEW, "phone", self.now + 7000))
+        col.step()
+        c = sqlite3.connect(self.cfg.db)
+        c.row_factory = sqlite3.Row
+        hist = [tuple(r) for r in c.execute("SELECT mac, ip FROM ip_history ORDER BY first_seen")]
+        self.assertEqual(hist, [(OLD, "10.10.10.120"), (NEW, "10.10.10.120")])
+        old_time = self.now - 50000 - 7200 + 10
+        self.assertEqual(Api._owner(c, "10.10.10.120", old_time), OLD)
+        self.assertEqual(Api._owner(c, "10.10.10.120", time.time()), NEW)
+        d = Api(self.cfg).device({"mac": [NEW]})
+        self.assertEqual([a["ip"] for a in d["addresses"]], ["10.10.10.120"])
+
+    def test_noisy_follows_mac(self):
+        self.leases(("10.10.10.120", OLD, "tablet", self.now + 7000))
+        col = Collector(self.cfg)
+        col.step()
+        for _ in range(55):
+            self.eve(ether={"src_mac": OLD, "dest_mac": "02:00:00:00:00:01"})
+        col.step()
+        self.leases(("10.10.10.140", OLD, "tablet", self.now + 7100),
+                    ("10.10.10.120", NEW, "phone", self.now + 7100))
+        col.step()
+        g = Api(self.cfg).noisy({})
+        self.assertEqual([(x["mac"], x["ip"], x["count_24h"]) for x in g], [(OLD, "10.10.10.140", 55)])
+
+    def test_guest_devices_listed_not_notified(self):
+        self.leases(("10.10.40.110", NEW, "android-tv", self.now + 7000))
+        Collector(self.cfg).step()
+        rows = Api(self.cfg).devices({"all": ["1"]})["devices"]
+        self.assertEqual([(r["mac"], r["segment"]) for r in rows], [(NEW, "guest")])
+        self.assertEqual(self.cfg.segment("10.10.40.5"), "guest")
+
+
+class TestTuneNeedsAddress(unittest.TestCase):
+    def test_tune_offline_refused(self):
+        tmp = tempfile.mkdtemp()
+        cfg, enf = setup(tmp, f"names_file = {tmp}/names.json\n")
+        c = db.connect_rw(cfg.db)
+        c.execute("INSERT INTO alerts(ts, src_ip, dst_ip, signature_id, signature, severity, mac) "
+                  "VALUES(?,?,?,?,?,?,?)", (time.time(), "10.10.10.100", "1.1.1.1", 2016149, "ET INFO STUN", 3, LAN_MAC))
+        c.execute("UPDATE devices SET ip=NULL WHERE mac=?", (LAN_MAC,))
+        c.commit()
+        with self.assertRaises(Refused) as cm:
+            enf.propose({"type": "tune_alert", "sid": 2016149, "mac": LAN_MAC, "action": "limit"}, "manual")
+        self.assertIn("no current address", str(cm.exception))
