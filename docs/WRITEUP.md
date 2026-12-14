@@ -1,8 +1,8 @@
 # Dazfire: An AI-Assisted Home Firewall with Prompt-Injection Defenses
 
-Nov 8, 2026 · Momoh
+Nov 8, 2026 · Momoh · updated Dec 13, 2026
 
-Dazfire is a home firewall I designed and built from open-source parts. Since late November 2026 it has been the live router for my 14-device home network. An AI analyst explains alerts in plain English and drafts firewall rules from plain-English requests. Because the AI reads text attackers control, such as device hostnames and DNS names, it is defended in layers: it can only propose restrictions, a separate enforcer validates every proposal, and nothing changes without the homeowner's PIN. Real traffic exposed six bugs the lab missed, each fixed and covered by a test. The project has 101 unit tests, a 102-check real-packet test, and a prompt-injection red-team suite that passes 9 of 9 cases against Claude Haiku 5.5.
+Dazfire is a home firewall I designed and built from open-source parts. Since late November 2026 it has been the live router for my 14-device home network. An AI analyst explains alerts in plain English and drafts firewall rules from plain-English requests. Because the AI reads text attackers control, such as device hostnames and DNS names, it is defended in layers: it can only propose restrictions, a separate enforcer validates every proposal, and nothing changes without the homeowner's PIN. Real traffic exposed six bugs the lab missed, each fixed and covered by a test. The project has 146 unit tests, a 136-check real-packet test, and a prompt-injection red-team suite that passes 9 of 9 cases against Claude Haiku 5.5.
 
 ## Overview
 
@@ -24,9 +24,9 @@ Dazfire started from a question: could I build something like Firewalla, the app
 |  |  |
 | --- | --- |
 | **Lab** | VMware Workstation on a spare desktop (i7-4770, 32 GB). Three VMs: the firewall, a LAN client, and a simulated IoT device |
-| **Home** | Lenovo P340 Tiny (i7-10700T, 32 GB) with a 4-port Intel network card, and a Linksys WRT3200ACM on OpenWrt as the access point. 14 real devices |
+| **Home** | Lenovo P340 Tiny (i7-10700T, 32 GB) with a 4-port Intel network card, and an ASUS ExpertWiFi EBR63 as the access point (after a Linksys WRT3200ACM on OpenWrt). 14 real devices |
 | **Stack** | Debian 13, nftables, Kea DHCP, Unbound DNS, Suricata 7.0.10, Zeek 8.0.11, Python standard library only, Claude API |
-| **Testing** | 101 unit tests, a 9-case red-team suite, and real-packet test harnesses in Linux network namespaces (102 checks for the home layout, 21 for encrypted DNS) |
+| **Testing** | 146 unit tests, a 9-case red-team suite, and real-packet test harnesses in Linux network namespaces (136 checks for the home layout, 21 for encrypted DNS) |
 | **Delivery** | One installer for a fresh box or an in-place upgrade, with backups, validation before every change, and automatic rollback |
 | **Cost to run the AI** | About $0.0008 per alert explanation; $0.0058 for a full red-team run |
 
@@ -48,7 +48,7 @@ Each phase shipped as one installer with a written runbook and acceptance tests,
 | **2. See** | Suricata IDS with 53,378 enabled Emerging Threats rules plus custom rules; a two-worker Zeek cluster; a collector that builds a device inventory; a read-only dashboard | Custom rule fired on a test lookup; ET rule fired on simulated root-command output from the IoT device; firewall blocks attributed to the right device; a device renamed with an injection phrase was flagged |
 | **3. Explain** | An AI service that explains alerts and devices and answers questions; layered prompt-injection defenses; spending limits; a red-team suite | Live explanations grounded in the evidence; red-team **5/6, then 6/6** after fixing a false positive the suite found |
 | **4. Act** | AI drafts rules from plain English in a restrict-only vocabulary; a separate enforcer validates them, writes the description the human approves, and applies them after PIN approval; expiry, schedules and self-healing | Block, schedule, domain block and removal tested on the lab; refusals for "allow everything" and "open SSH"; red-team **9/9**; 22/22 real-packet checks in development |
-| **5. Seal** | Blocks encrypted-DNS bypass: an nftables set of ~1,700 known DoH resolver IPs (TCP/UDP 443 and 853 rejected), port 853 rejected everywhere, ~3,500 DoH hostnames and Firefox's canary domain answered NXDOMAIN; IoT blocked, LAN logged; a daily list updater that treats downloads as untrusted | From the IoT VM: DoH to 1.1.1.1 refused in 1–5 ms, DoT to 9.9.9.9:853 refused, DoH hostnames return nothing, ordinary HTTPS still 200; LAN DoH allowed and logged; blocks survive an nftables restart; red-team still 9/9; 21/21 real-packet checks in development |
+| **5. Seal** | Blocks encrypted-DNS bypass: an nftables set of \~1,700 known DoH resolver IPs (TCP/UDP 443 and 853 rejected), port 853 rejected everywhere, \~3,500 DoH hostnames and Firefox's canary domain answered NXDOMAIN; IoT blocked, LAN logged; a daily list updater that treats downloads as untrusted | From the IoT VM: DoH to 1.1.1.1 refused in 1–5 ms, DoT to 9.9.9.9:853 refused, DoH hostnames return nothing, ordinary HTTPS still 200; LAN DoH allowed and logged; blocks survive an nftables restart; red-team still 9/9; 21/21 real-packet checks in development |
 
 Suricata also caught real behavior during testing: a LAN device resolving names over DNS-over-HTTPS, which bypasses DNS filtering. That logged example is the bypass Phase 5 closes.
 
@@ -72,7 +72,7 @@ Since late November 2026, Dazfire has been the only router between my modem and 
 | --- | --- | --- |
 | Firewall | Lenovo ThinkStation P340 Tiny, i7-10700T, 32 GB RAM, 1 TB SSD, Debian 13 | Quiet, low power, enough headroom for Suricata, Zeek and a future local LLM |
 | Ports | Onboard Intel NIC (internet) + Intel I350-T4 (4 ports) | Enough ports for separate access-point, Trusted, Isolated and management roles |
-| Wi-Fi | Linksys WRT3200ACM on OpenWrt, access-point mode only | Sends Home, Things and Guest Wi-Fi to Dazfire as VLANs 10, 30 and 40 |
+| Wi-Fi | ASUS ExpertWiFi EBR63 on stock firmware in access-point mode; a Linksys WRT3200ACM on OpenWrt before it | Sends Home, Things and Guest Wi-Fi to Dazfire as VLANs 10, 30 and 40 |
 | Software | The same five phases as the lab, plus versions 0.6 to 0.10 | One installer for a fresh box; upgrades in place keep rules, PIN and history |
 
 The installer renders every config from one ports file, checks it (`nft -c`, `ifquery`, Kea in a throwaway network namespace), and backs up what it replaces before switching anything over.
@@ -81,18 +81,22 @@ The installer renders every config from one ports file, checks it (`nft -c`, `if
 
 The lab had separate Trusted and Untrusted cables. At home, one access-point port carries everything, and Dazfire separates as much as the access point sends.
 
+*One cable, any access point: Dazfire separates as much as the access point sends.*
+
 | Dazfire port | Carries | Zone | Can reach |
 | --- | --- | --- | --- |
-| `enp2s0f2` (access point) | untagged or VLAN 10 (Home Wi-Fi, or any router in AP mode) | Trusted 10.10.10.0/24 | internet, Untrusted, Dazfire |
+| `enp2s0f2` (access point) | untagged (main Wi-Fi, or any router in AP mode) | Trusted 10.10.10.0/24 | internet, Untrusted, Dazfire |
 | `enp2s0f2` (access point) | VLAN 30 (Things Wi-Fi) | Untrusted 10.10.30.0/24 | internet only; never starts a connection to Trusted |
-| `enp2s0f2` (access point) | VLAN 40 (Guest Wi-Fi) | Guest 10.10.40.0/24 | internet only; not listed or watched |
+| `enp2s0f2` (access point) | VLAN 40 (Guest Wi-Fi) | Guest 10.10.40.0/24 | internet only; listed, not monitored |
 | `enp2s0f0` | a wired Trusted device | Trusted | as above |
 | `enp2s0f1` | a laptop, or a switch | Isolated 10.10.50.0/24 | internet only; nothing internal, in either direction |
-| `enp2s0f3` | a rescue laptop | Management 10.10.99.1 | SSH to Dazfire only |
+| `enp2s0f3` | a laptop, only when you need a way back in | Management 10.10.99.1 | SSH to Dazfire only |
 
 A plain router in AP mode sends only untagged traffic, so everything lands on Trusted and the owner sorts devices into an Untrusted *group* by MAC. A VLAN access point adds real separation with no change on Dazfire: swapping access points means moving one cable. The `dazfire-check-ap` command shows which VLANs an access point actually sends.
 
 ### What real traffic found
+
+The lab never had a bridge come up after boot, a network card merging packets, or a laptop unplugged mid-lease. Each problem below showed up on the real box and was fixed in the next release, newest first.
 
 | Fixed in | What happened | Root cause | Fix |
 | --- | --- | --- | --- |
@@ -111,6 +115,11 @@ Every feature added at home follows the same rule as Phases 1 to 5: anything tha
 
 | Version | What it adds | The security property it keeps |
 | --- | --- | --- |
+| 0.11.2 | A Block menu wherever a device appears; alerts store the device's MAC; address history; offline devices can be blocked ahead; Guest Wi-Fi devices listed | A block acts on the MAC recorded with the alert, never on whichever device holds that IP now. Guest traffic is still not inspected |
+| 0.11.1 | Dashboard split into pages behind clickable tiles; Forget device; duplicate names refused | Forget needs the PIN and is refused while a rule still targets the device |
+| 0.11 | Owner-chosen device names, stored by MAC; a released IP no longer carries the old device's name to a new one | Renaming needs the PIN and goes through the enforcer. The AI reads the names but can't set them, because devices choose their own hostnames |
+| 0.10.3 | The network step refuses to run on its own on an installed box | Run alone, it had reset the firewall and dropped two enforcement sets; only the full installer rebuilds the network now |
+| 0.10.2 | Trusted is untagged-only by default; dazfire-check-ap counts incoming frames only | Ends the broadcast loop with access points that carry both untagged and tagged traffic (Access points compared) |
 | 0.10 | Dashboard and SSH allowlist by MAC; remote access through Tailscale | The allowlist refuses to lock out the SSH session in use, and the management port is never affected. Tailscale reaches Dazfire's own address only: no port opened on the internet connection |
 | 0.9 | Dashboard login; phone layout and home-screen icon; phone notifications (ntfy) | The login password is separate from the approval PIN. The notifier is read-only, and device-supplied names are cut to safe characters before they leave the network. Approvals never happen from a notification |
 | 0.8.1 | A time range for every table; stale devices dimmed | Filters what is shown; nothing is deleted |
@@ -118,7 +127,26 @@ Every feature added at home follows the same rule as Phases 1 to 5: anything tha
 | 0.7 | One layout for any access point; Isolated port; `dazfire-check-ap`; separation tile | Every boundary between zones stays a firewall decision; only the access-point port accepts VLAN tags |
 | 0.6 | "Move to Untrusted" device groups; self-lockout guard | The AI is told when a device is only grouped, so it never claims an isolation a flat network can't give |
 
-By 0.10 the suite holds 101 unit tests and a 102-check real-packet test that builds the home network in Linux namespaces with three kinds of access point. The 9-case AI red-team suite runs on the box itself (`dazfire-redteam`) after each upgrade.
+By 0.11.2 the suite holds 146 unit tests and a 136-check real-packet test that builds the home network in Linux namespaces with four kinds of access point. The 9-case AI red-team suite runs on the box itself (`dazfire-redteam`) after each upgrade.
+
+### Access points compared
+
+A consumer access point on its stock firmware beat OpenWrt for a home network: the ASUS ExpertWiFi EBR63 ran a week with no Wi-Fi dropouts, full coverage and nothing flagged, and it connected smart-home devices the Linksys never did. Both sat behind the same Dazfire box on one cable; Dazfire only needs the access point to send its main network untagged and the others on VLANs.
+
+|  | Linksys WRT3200ACM (OpenWrt) | ASUS ExpertWiFi EBR63 (stock firmware, AP mode) |
+| --- | --- | --- |
+| Setup | A Dazfire script writes the VLANs and Wi-Fi networks; needs SSH and OpenWrt knowledge | Point-and-click: networks Daziot2.4 (VLAN 30) and DazGuest2.4 (VLAN 40), main 5 GHz untagged; LAN ports assigned per network |
+| Wi-Fi security | No WPA3 (old mwlwifi driver) | WPA3 available |
+| Smart-home devices | Door sensor and Geeni plugs would not connect; the sensor pairs only by WPS | Door sensor and Geeni plugs connected on the 2.4 GHz Untrusted network |
+| Problems found | Its default 192.168.1.1 clashed with the ISP gateway | Phones got no address on the main Wi-Fi: a loop between Dazfire and the AP (below) |
+| A week of use | Retired before a full week | No dropouts, good coverage; an Android TV box on Untrusted raised few alerts and nothing flagged |
+| Suits | People who want full control | Most homes |
+
+The Linksys was not tested on its stock firmware; it was retired once the ASUS worked.
+
+**The loop.** Dazfire accepted the Trusted network both untagged and as VLAN 10 on the access-point port. Its bridge copied every broadcast it heard untagged back out tagged, and the ASUS, which carries both, then saw its own Wi-Fi clients' addresses arriving from the cable and stopped delivering DHCP replies to them. A capture had pointed the wrong way at first: `tcpdump` counts outgoing frames too, so Dazfire's own copies looked like VLAN 10 traffic from the ASUS. Version 0.10.2 made Trusted untagged-only by default and made `dazfire-check-ap` count only incoming frames.
+
+**Recommendation.** Use a consumer access point with built-in VLAN networks (often called SDN, IoT or Guest networks) in access-point mode, leave the main network untagged, and confirm it with `dazfire-check-ap`. Choose OpenWrt only for control the stock firmware lacks.
 
 ## Threat model
 
@@ -244,7 +272,7 @@ Dazfire is a one-person home system, and its guarantees are bounded by what was 
 - **The AI runs in the cloud.** The P340's 4 GB Quadro P1000 is too small for a useful local model. Dazfire sends summaries, not raw logs, but traffic metadata still leaves the house.
 - **IPv6 is off,** and schedules follow the firewall's clock and time zone.
 - **Devices on the same Wi-Fi talk inside the access point.** Two cameras on Things, or a grouped device and a laptop behind a plain access point, never pass through Dazfire. Only crossings between zones are enforced.
-- **The Linksys runs an old Wi-Fi driver.** Its mwlwifi driver has no WPA3, and some smart-home devices drop off it. The layout accepts any VLAN access point as a replacement.
+- **Guest Wi-Fi is not monitored.** Guest devices are listed from their DHCP leases, but their traffic isn't inspected, to respect visitors' privacy and save CPU. A misbehaving device moved to Guest is contained, not watched.
 - **Notifications pass through ntfy's servers.** `detail = minimal` sends no names or addresses; a self-hosted ntfy server removes the third party.
 
 **Next steps**
@@ -253,7 +281,7 @@ Dazfire is a one-person home system, and its guarantees are bounded by what was 
 2. **Per-device DNS policy** using Unbound views, so a domain can be blocked for one device instead of the whole network.
 3. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, injections aimed at notifications and alert tuning, and runs against several models.
 4. **Optional local model:** with a 12 GB GPU, the provider becomes a one-line configuration change.
-5. **A WPA3 access point:** a GL.iNet Flint 2 on OpenWrt, or an ASUS ExpertWiFi in AP mode, checked with `dazfire-check-ap` before the Linksys is retired.
+5. **Measure the IDS cost of streaming:** track CPU on the P340 while the TV box streams on the Untrusted network, to decide how much traffic is worth inspecting. (The planned WPA3 access point is done: see Access points compared; `dazfire-check-ap` confirmed it).
 
 ## Skills demonstrated
 
