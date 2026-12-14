@@ -18,12 +18,13 @@ The AI reads text that attackers write. Device hostnames, DNS names and TLS name
 | | |
 | --- | --- |
 | Prompt-injection red team | **9/9** against Claude Haiku 5.5 (history: 5/6, then 6/6 after fixing a false positive the suite found) |
-| Automated tests | 60 unit and integration tests, standard library only |
-| Real-packet harness | 22/22 enforcement checks and 21/21 encrypted-DNS checks using Linux network namespaces. It caught a rule-order flaw that let 35 of 40 packets past a block |
+| Automated tests | 146 unit and integration tests, standard library only |
+| Real-packet harness | 136 checks for the home layout across four access-point types, 22/22 enforcement checks and 21/21 encrypted-DNS checks, all in Linux network namespaces. It caught a rule-order flaw that let 35 of 40 packets past a block |
+| In production | The only router for a home network since November 2026 (v0.11.2) |
 | Encrypted-DNS bypass | IoT DoH/DoT/DoQ rejected immediately (under 10 ms) against ~1,700 resolver IPs and ~3,500 DoH hostnames; ordinary HTTPS unaffected |
 | AI cost | About $0.0008 per alert explanation; $0.0058 per full red-team run |
 
-The full write-up covers the threat model, the OWASP LLM Top 10 (2026) mapping, the red-team cases and the engineering findings: **[docs/WRITEUP.md](docs/WRITEUP.md)**.
+The full write-up covers the threat model, the OWASP LLM Top 10 (2026), MITRE ATLAS and NIST AI RMF mappings, the red-team cases and the engineering findings: **[docs/WRITEUP.md](docs/WRITEUP.md)**.
 
 ## Repository layout
 
@@ -36,10 +37,10 @@ Each phase is a self-contained kit with an idempotent installer, a runbook (its 
 | [`phase3-explain/`](phase3-explain/) | 3. Explain | AI analyst service, layered prompt-injection defenses, spend limits, red-team suite |
 | [`phase4-act/`](phase4-act/) | 4. Act | AI rule drafting, root enforcer with PIN approval, schedules, expiry, reconciliation, real-packet tests |
 | [`phase5-seal/`](phase5-seal/) | 5. Seal | Encrypted-DNS bypass protection: DoH resolver IP set, DoH hostname blocks, Firefox canary, DoT/DoQ port block, guarded list updater |
-| [`hardware/`](hardware/) | Hardware | Lenovo P340 Tiny, one installer: an access-point port where untagged/VLAN 10 is Trusted, VLAN 30 Untrusted and VLAN 40 Guest (so any AP works, from a plain router to a VLAN AP), an Isolated port, a management port, Trusted/Untrusted device groups by MAC, `dazfire-check-ap`, AP guides; 102-check real-packet test across three AP types |
+| [`hardware/`](hardware/) | Hardware | Lenovo P340 Tiny, one installer: an access-point port where untagged is Trusted, VLAN 30 Untrusted and VLAN 40 Guest (so any AP works, from a plain router to a VLAN AP), an Isolated port, a management port, Trusted/Untrusted device groups by MAC, `dazfire-check-ap`, AP guides; 136-check real-packet test across four AP types |
 | [`docs/`](docs/) | | Write-up, architecture diagram, red-team reports |
 
-`phase5-seal/` holds the latest version of all Python code (v0.10.1). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
+`phase5-seal/` holds the latest version of all Python code (v0.11.2). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
 
 ## Running the tests
 
@@ -67,4 +68,10 @@ This is a home lab and portfolio project, not a product. Read the limitations se
 
 ## License
 
-[MIT](LICENSE). Dazfire was inspired by Firewalla but contains no Firewalla code.
+Copyright (C) 2026 Momoh.
+
+Dazfire is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). You may use, study, change and share it. If you distribute a modified version, or run one as a network service for others, you must make its source code available under the same licence.
+
+For use under other terms, such as in a closed-source product, contact the author.
+
+Dazfire was inspired by Firewalla but contains no Firewalla code.
