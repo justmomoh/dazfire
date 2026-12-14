@@ -226,7 +226,7 @@ The lab never had a bridge come up after boot, a network card merging packets, o
 
 Testing before release caught one more: giving Suricata a third capture interface on the command line crashes Suricata 7, so the capture list moved to an include file, checked by running Suricata on all three zones.
 
-### Versions 0.6 to 0.10: built on the real box
+### Versions 0.6 to 0.11.2: built on the real box
 
 Every feature added at home follows the same rule as Phases 1 to 5: anything that changes the network is a restrict-only rule that waits for the owner's PIN, and the AI can only propose it.
 
