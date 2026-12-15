@@ -366,3 +366,7 @@ Models differ a lot in how well they resist prompt injection. **Rule drafting is
 ### Tests
 
 159 unit tests: providers against local HTTP stub servers (headers, the token-limit name, retries, error messages, thinking removed), the Ollama settings, the local machine followed by MAC and refused off Trusted, the red-team gate for the exact model, and `ai.conf` validation (no http:// to the internet, no injected config lines, no secrets).
+
+### 0.12.1
+
+- Red-team reports are saved in `/var/lib/dazfire-redteam/` instead of the folder you happened to be in (a run started from `dazfire-ai-setup` left its report in `/opt/dazfire`, which the next upgrade replaces). Move any old report there with `sudo mv /opt/dazfire/dazfire-redteam-*.json /root/dazfire-redteam-*.json /var/lib/dazfire-redteam/`.
