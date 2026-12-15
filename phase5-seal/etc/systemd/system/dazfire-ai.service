@@ -14,7 +14,9 @@ RestartSec=5
 
 # The API key is passed as a systemd credential: only this service can read it,
 # it never appears in config files, environment variables or process listings.
-LoadCredential=anthropic_key:/etc/dazfire/anthropic.key
+# 0.12: ai.key holds only the key of the AI chosen now (dazfire-ai-setup); keys for
+# other AIs stay in /etc/dazfire/keys, which this service never sees.
+LoadCredential=ai_key:/etc/dazfire/ai.key
 
 # Unix socket for the dashboard (/run/dazfire-ai, group dazfire) + private audit log
 RuntimeDirectory=dazfire-ai

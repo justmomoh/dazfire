@@ -63,8 +63,23 @@ install -m 0755 usr/local/sbin/dazfire-set-dashboard-password /usr/local/sbin/da
 install -m 0755 usr/local/sbin/dazfire-notify-setup /usr/local/sbin/dazfire-notify-setup
 install -m 0755 usr/local/sbin/dazfire-admin-devices /usr/local/sbin/dazfire-admin-devices
 install -m 0755 usr/local/sbin/dazfire-remote-access /usr/local/sbin/dazfire-remote-access
+# 0.12: choose any AI (cloud or local); red-team gate for rule drafting
+for c in dazfire-ai-setup dazfire-set-key dazfire-redteam; do install -m 0755 "usr/local/sbin/$c" "/usr/local/sbin/$c"; done
+# Keys: one root-only file per AI in /etc/dazfire/keys; ai.key = the one in use, the
+# only key the AI service is given. An older install's Anthropic key moves over.
+install -d -m 0700 -o root -g root /etc/dazfire/keys
+if [[ -s /etc/dazfire/anthropic.key && ! -e /etc/dazfire/keys/claude.key ]]; then
+  install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/keys/claude.key
+fi
+if [[ ! -e /etc/dazfire/ai.key ]]; then
+  if [[ ! -e /etc/dazfire/ai.conf && -s /etc/dazfire/anthropic.key ]]; then
+    install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/ai.key
+  else
+    install -m 0600 -o root -g root /dev/null /etc/dazfire/ai.key
+  fi
+fi
 command -v qrencode >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qrencode >/dev/null 2>&1 || true
-for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service; do
+for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service dazfire-ai.service; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
 done
 # 0.8: alert tuning file (the enforcer writes it; Suricata reads it) and
@@ -106,7 +121,8 @@ else
 fi
 
 say "Restarting Dazfire services"
-systemctl start dazfire-collector dazfire-enforcer dazfire-ai
+systemctl start dazfire-collector dazfire-enforcer
+systemctl restart dazfire-ai
 sleep 2
 systemctl start dazfire-web
 systemctl enable dazfire-notify >/dev/null 2>&1
@@ -126,5 +142,15 @@ if ! grep -qE '^enabled *= *yes' <(sed -n '/^\[notify\]/,/^\[/p' /etc/dazfire/da
   if [[ "${A,,}" == y* ]]; then /usr/local/sbin/dazfire-notify-setup || true
   else echo "  Later: sudo dazfire-notify-setup"; fi
 fi
+# 0.12: rule drafting needs a red-team pass for the AI in use
+AISTATE=$(cd /opt/dazfire && python3 -B -c "from dazfire.config import Config; from dazfire.ai.engine import redteam_status, load_api_key; c=Config(); print(redteam_status(c)['state'], c.ai_provider, c.ai_model)" 2>/dev/null || echo "unknown")
+echo "  AI: ${AISTATE#* } · red team: ${AISTATE%% *}"
+if [[ ${AISTATE%% *} != passed && ${AISTATE} != *offline* && -t 0 ]]; then
+  echo "  Rule drafting is off until this AI passes the red-team suite (about a cent on Claude Haiku)."
+  read -rp "  Run it now? [Y/n] " A
+  if [[ "${A,,}" != n* ]]; then ( cd /root && /usr/local/sbin/dazfire-redteam ) || true
+  else echo "  Later: sudo dazfire-redteam"; fi
+fi
+echo "  Choose a different AI (ChatGPT, Gemini, a local model...): sudo dazfire-ai-setup"
 echo
 echo "Done. Reload the dashboard (Ctrl+F5) and log in with your dashboard password."

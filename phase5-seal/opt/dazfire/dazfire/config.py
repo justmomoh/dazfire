@@ -33,9 +33,20 @@ DEFAULTS = {
             # Dashboard login (0.9): PBKDF2 hash, set with dazfire-set-dashboard-password
             "password_file": "/etc/dazfire/dashboard.pass"},
     "ai": {
-        "provider": "anthropic",          # anthropic | offline
+        # 0.12: choose with sudo dazfire-ai-setup, which writes /etc/dazfire/ai.conf
+        "preset": "claude",               # see dazfire/ai/presets.py
+        "provider": "anthropic",          # anthropic | openai (OpenAI-compatible) | ollama | offline
         "model": "claude-haiku-5-5",
         "api_url": "https://api.anthropic.com/v1/messages",
+        # A local model: the MAC of the machine running it. Dazfire puts that machine's
+        # current address where the URL says {device}, so a DHCP change doesn't break it.
+        # Only a device on the Trusted network is accepted.
+        "endpoint_mac": "",
+        "token_param": "max_tokens",      # OpenAI's newer models want max_completion_tokens
+        "num_ctx": "16384",               # Ollama context window (its default is too small)
+        # Rule drafting only for a model that passed the red-team suite (sudo dazfire-redteam)
+        "redteam_required": "yes",
+        "redteam_status_file": "/var/lib/dazfire-ai/redteam-status.json",
         "max_tokens": "4000",
         "timeout": "90",
         "max_calls_per_hour": "30",
@@ -112,8 +123,12 @@ class Config:
         cp = configparser.ConfigParser()
         cp.read_dict(DEFAULTS)
         cp.read(path)
+        # 0.12: the AI choice lives in its own file next to the main config
+        self.ai_conf_path = os.path.join(os.path.dirname(path) or ".", "ai.conf")
+        cp.read(self.ai_conf_path)
         self.cp = cp
         self.db = cp["paths"]["db"]
+        self.inventory_db = self.db   # the real device list, even when a test swaps self.db
         self.kea_leases = cp["paths"]["kea_leases"]
         self.zeek_logs = cp["paths"]["zeek_logs"]
         self.suricata_eve = cp["paths"]["suricata_eve"]
@@ -134,6 +149,14 @@ class Config:
         self.web_password_file = cp["web"]["password_file"]
         a = cp["ai"]
         self.ai_provider = a["provider"].strip().lower()
+        if self.ai_provider not in ("anthropic", "openai", "ollama", "offline"):
+            raise ValueError("[ai] provider must be anthropic, openai, ollama or offline")
+        self.ai_preset = a["preset"].strip().lower()
+        self.ai_endpoint_mac = a["endpoint_mac"].strip().lower()
+        self.ai_token_param = a["token_param"].strip() or "max_tokens"
+        self.ai_num_ctx = int(a["num_ctx"])
+        self.ai_redteam_required = a["redteam_required"].strip().lower() in ("yes", "true", "1", "on")
+        self.ai_redteam_status_file = a["redteam_status_file"]
         self.ai_model = a["model"].strip()
         self.ai_url = a["api_url"].strip()
         self.ai_max_tokens = int(a["max_tokens"])

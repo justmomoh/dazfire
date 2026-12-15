@@ -10,7 +10,7 @@ from datetime import datetime
 from .. import db
 from . import context, safety
 from .prompts import Prompt
-from .provider import AnthropicProvider, OfflineProvider, ProviderError
+from .provider import AnthropicProvider, OfflineProvider, OllamaProvider, OpenAICompatProvider, ProviderError
 
 AI_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_log (
@@ -31,23 +31,77 @@ class Refused(Exception):
 
 
 def load_api_key():
-    """Key comes from a systemd credential, never from config files or code."""
+    """Key comes from a systemd credential, never from config files or code.
+    0.12: the credential holds only the key of the AI currently chosen (ai_key);
+    anthropic_key is the name older installs used."""
     cdir = os.environ.get("CREDENTIALS_DIRECTORY")
-    for path in ([os.path.join(cdir, "anthropic_key")] if cdir else []) + \
+    for path in ([os.path.join(cdir, n) for n in ("ai_key", "anthropic_key")] if cdir else []) + \
                 [os.environ.get("DAZFIRE_KEY_FILE", "")]:
         if path and os.path.exists(path):
             with open(path) as f:
-                return f.read().strip()
+                key = f.read().strip()
+            if key:
+                return key
     return ""
+
+
+def device_url(cfg):
+    """For a local model: a function giving the URL with {device} replaced by the
+    current address of the chosen machine. Looked up on every call, from Dazfire's
+    own device list (by MAC), so a new DHCP address doesn't break it. The machine's
+    self-chosen hostname is never used: any device can claim any name."""
+    template, mac = cfg.ai_url, cfg.ai_endpoint_mac
+    if "{device}" not in template:
+        return template
+
+    def resolve():
+        if not mac:
+            raise ProviderError("the local AI machine isn't chosen (run: sudo dazfire-ai-setup)")
+        with closing(db.connect_ro(cfg.inventory_db)) as c:
+            row = c.execute("SELECT ip, segment FROM devices WHERE mac=?", (mac,)).fetchone()
+        if not row or not row[0]:
+            raise ProviderError(f"the local AI machine ({mac}) has no current address: is it switched on?")
+        if row[1] != "lan":
+            raise ProviderError(f"the local AI machine ({mac}) is not on the Trusted network; refusing to send it data")
+        return template.replace("{device}", row[0])
+    return resolve
 
 
 def make_provider(cfg):
     if cfg.ai_provider == "offline":
         return OfflineProvider()
+    if cfg.ai_provider == "ollama":
+        return OllamaProvider(cfg.ai_model, device_url(cfg), cfg.ai_max_tokens, cfg.ai_timeout, cfg.ai_num_ctx)
     key = load_api_key()
+    if cfg.ai_provider == "openai":
+        if not key and not cfg.ai_endpoint_mac and not cfg.ai_url.startswith("http://"):
+            return OfflineProvider()  # a cloud service without its key
+        return OpenAICompatProvider(key, cfg.ai_model, device_url(cfg), cfg.ai_max_tokens, cfg.ai_timeout,
+                                    cfg.ai_token_param, label=f"openai-compatible ({cfg.ai_preset})")
     if not key:
         return OfflineProvider()  # degrade gracefully until a key is set
     return AnthropicProvider(key, cfg.ai_model, cfg.ai_url, cfg.ai_max_tokens, cfg.ai_timeout)
+
+
+def identity(cfg):
+    """What a red-team pass vouches for: this provider, this model, this endpoint."""
+    where = cfg.ai_endpoint_mac or cfg.ai_url
+    return f"{cfg.ai_provider}|{cfg.ai_model}|{where}"
+
+
+def redteam_status(cfg):
+    """The last red-team result for the AI configured now: {state, passed, total, when}.
+    state = passed | failed | not_run."""
+    try:
+        with open(cfg.ai_redteam_status_file) as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        return {"state": "not_run"}
+    if not isinstance(s, dict) or s.get("identity") != identity(cfg):
+        return {"state": "not_run"}
+    ok = s.get("total") and s.get("passed") == s.get("total")
+    return {"state": "passed" if ok else "failed", "passed": s.get("passed"), "total": s.get("total"),
+            "when": s.get("when")}
 
 
 class Engine:
@@ -72,11 +126,19 @@ class Engine:
         today = self.log.execute(
             "SELECT COUNT(*), COALESCE(SUM(cost),0), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) "
             "FROM ai_log WHERE ts>?", (midnight,)).fetchone()
+        rt = redteam_status(self.cfg)
         return {"provider": self.provider.name, "model": getattr(self.provider, "model", ""),
+                "preset": getattr(self.cfg, "ai_preset", ""), "redteam": rt,
+                "rule_drafting": self._drafting_allowed(rt),
                 "calls_last_hour": calls_hour, "max_calls_per_hour": self.cfg.ai_max_calls_per_hour,
                 "calls_today": today[0], "cost_today_usd": round(today[1], 4),
                 "daily_budget_usd": self.cfg.ai_daily_budget,
                 "input_tokens_today": today[2], "output_tokens_today": today[3]}
+
+    def _drafting_allowed(self, rt=None):
+        if self.provider.name == "offline" or not self.cfg.ai_redteam_required:
+            return True
+        return (rt or redteam_status(self.cfg))["state"] == "passed"
 
     def _check_limits(self):
         u = self._usage()
@@ -104,6 +166,12 @@ class Engine:
                 raise Refused("unknown task", 400)
         if evidence is None:
             raise Refused("not found", 404)
+        if task == "propose" and not self._drafting_allowed():
+            rt = redteam_status(self.cfg)
+            why = ("hasn't been red-teamed yet" if rt["state"] == "not_run"
+                   else f"failed the red-team suite ({rt.get('passed')}/{rt.get('total')})")
+            raise Refused(f"Rule drafting is off: this AI ({self.cfg.ai_model}) {why}. Explanations still work, "
+                          "and the Block buttons always do. To enable drafting: sudo dazfire-redteam", 409)
         self._check_limits()
         prompt = Prompt(task, evidence, question)
         started = time.time()

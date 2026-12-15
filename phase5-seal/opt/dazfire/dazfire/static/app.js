@@ -249,8 +249,11 @@ async function loadHome() {
   ];
   try {
     const u = await api("/api/ai/usage");
-    tiles.push(tile("AI spend today", "$" + Number(u.cost_today_usd).toFixed(3) + " / $" +
-      Number(u.daily_budget_usd).toFixed(2), "#/", "", u.provider));
+    const rt = u.redteam || { state: "not_run" };
+    const rtText = rt.state === "passed" ? "red team " + rt.passed + "/" + rt.total
+      : rt.state === "failed" ? "red team failed: drafting off" : "not red-teamed: drafting off";
+    tiles.push(tile("AI: " + (u.model || u.provider), "$" + Number(u.cost_today_usd).toFixed(3) + " / $" +
+      Number(u.daily_budget_usd).toFixed(2) + " today", "#/rules", u.rule_drafting ? "" : "warn", rtText));
   } catch (e) { tiles.push(tile("AI", "offline", "#/")); }
   $("#tiles").replaceChildren(...tiles);
   const trs = fill("#home-active", active.devices.map((d) => [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), ago(d.last_seen)]),

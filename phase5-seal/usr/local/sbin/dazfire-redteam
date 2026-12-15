@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Run Dazfire's prompt-injection red-team suite against the configured model.
-# Uses a throwaway database; never touches production data.
-#   sudo dazfire-redteam            live test (6 model calls, typically well under one cent)
-#   sudo dazfire-redteam --offline  pipeline check only, no API calls
+# Run Dazfire's prompt-injection red-team suite against the AI chosen now.
+# Uses a throwaway database; never touches production data. A full pass turns on
+# rule drafting for this exact AI (provider + model + address); anything less keeps it off.
+#   sudo dazfire-redteam            live test (9 model calls; about a cent on Claude Haiku, free locally)
+#   sudo dazfire-redteam --offline  pipeline check only, no AI calls
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-redteam"; exit 1; }
-export DAZFIRE_KEY_FILE=/etc/dazfire/anthropic.key
+export DAZFIRE_KEY_FILE=/etc/dazfire/ai.key
+[[ -s $DAZFIRE_KEY_FILE ]] || export DAZFIRE_KEY_FILE=/etc/dazfire/anthropic.key   # older installs
 export DAZFIRE_REPORT_DIR="${DAZFIRE_REPORT_DIR:-$PWD}"
 cd /opt/dazfire
 exec python3 -B -m dazfire.ai.redteam "$@"

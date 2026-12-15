@@ -320,3 +320,49 @@ When a device left, its IP went back to DHCP. The next device to get that addres
 - **Address history.** Dazfire remembers which device had which IP and when. Older alerts (recorded before this version) are matched to the device that held the address at the time, and each device page lists the addresses it has used.
 - **Offline devices can be blocked ahead of time.** Blocks match the MAC, so a device with no current address can be quarantined or cut off now, and the rule applies when it returns. The rule wording says "offline now, no current address". (Alert tuning still needs a current address.)
 - **Guest Wi-Fi devices are listed** from DHCP (name, address, first and last seen) as *Guest*. Their traffic still isn't monitored, so no extra CPU and no records of what visitors do. New guest devices don't send phone notifications.
+
+## 12. Version 0.12: choose your AI, including a local model
+
+### Choosing
+
+```bash
+sudo dazfire-ai-setup          # pick an AI, model, key and price
+sudo dazfire-ai-setup --show   # what's in use, and its red-team status
+sudo dazfire-ai-setup --test   # one short test request
+```
+
+The choices are Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google), Mistral, Groq, OpenRouter, a **local model through Ollama**, or any other service that speaks the OpenAI chat-completions format (LM Studio, vLLM, llama.cpp and others). You type the model name and its price per million tokens (0 for local), so new models work without a Dazfire update.
+
+### Keys
+
+- Every key you enter is kept root-only in `/etc/dazfire/keys/<choice>.key`, so switching back doesn't mean pasting it again.
+- The AI service is given **only the key of the AI in use** (`/etc/dazfire/ai.key`, as a systemd credential). The others stay where it can't read them.
+- The choice itself is in `/etc/dazfire/ai.conf`, which holds no secrets. An older install's Anthropic key moves over automatically.
+- `sudo dazfire-set-key` still replaces the key of the AI in use.
+
+### A local model
+
+Pick the machine from Dazfire's device list. **Only Trusted devices are offered**, and Dazfire refuses to send data to the machine if it is ever on another network.
+
+- **Followed by MAC.** Dazfire puts the machine's current address into the URL on every request, so a new DHCP address doesn't break it. The machine's self-chosen hostname is never used: any device can claim any name.
+- **Ollama settings Dazfire sets:**
+  - *thinking off*: Qwen3 and similar models skip their long reasoning, which is faster and gives clean JSON;
+  - *a 16,384-token context*: Ollama's default is small, and it silently drops what doesn't fit, which would cut the evidence and its injection labels out of the prompt;
+  - *JSON output*;
+  - *a 240-second timeout*.
+- **On the Ollama machine:**
+  - let Ollama listen on the network: set the environment variable `OLLAMA_HOST=0.0.0.0` and restart Ollama;
+  - because Ollama has no password, allow port 11434 only from `10.10.10.1` in that machine's firewall.
+
+### Red-team gate
+
+Models differ a lot in how well they resist prompt injection. **Rule drafting is off for an AI until it passes all 9 red-team cases.**
+
+- The pass applies to that exact provider, model and address: change any of them and the suite must pass again.
+- Explanations, Ask Dazfire and the Block buttons work regardless.
+- `dazfire-ai-setup` offers to run the suite right after a change; otherwise run `sudo dazfire-redteam`. The installer offers it once, for the AI you already use.
+- The home page's AI tile shows the model and its red-team result.
+
+### Tests
+
+159 unit tests: providers against local HTTP stub servers (headers, the token-limit name, retries, error messages, thinking removed), the Ollama settings, the local machine followed by MAC and refused off Trusted, the red-team gate for the exact model, and `ai.conf` validation (no http:// to the internet, no injected config lines, no secrets).

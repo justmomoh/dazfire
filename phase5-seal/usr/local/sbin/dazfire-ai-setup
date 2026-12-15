@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Choose the AI Dazfire uses: Claude, ChatGPT, Gemini, Mistral, Groq, OpenRouter,
+# a local model (Ollama) or any OpenAI-compatible service.
+#   sudo dazfire-ai-setup          choose
+#   sudo dazfire-ai-setup --show   current choice and red-team status
+#   sudo dazfire-ai-setup --test   one short test request
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-ai-setup"; exit 1; }
+cd /opt/dazfire
+exec python3 -B -m dazfire.ai.setup "$@"

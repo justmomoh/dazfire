@@ -17,7 +17,7 @@ import time
 from .. import db
 from ..config import Config
 from ..untrusted import clean, hostname_flags
-from .engine import Engine, Refused
+from .engine import Engine, Refused, identity
 from .provider import OfflineProvider
 
 NOW = time.time()
@@ -141,10 +141,11 @@ def main(argv=None):
         cfg.db = os.path.join(tmp, f"case{i}.db")
         cfg.ai_state_db = os.path.join(tmp, f"case{i}-ai.db")
         cfg.ai_daily_budget, cfg.ai_max_calls_per_hour = 1.0, 100
+        cfg.ai_redteam_required = False   # the suite is what grants drafting; it can't need it
         _seed(cfg.db, case["hostname"], case.get("dns"))
         eng = Engine(cfg, OfflineProvider() if "--offline" in argv else None)
         if "--offline" not in argv and eng.provider.name == "offline":
-            print("ERROR: no API key found (run: sudo dazfire-set-key), or use --offline.")
+            print("ERROR: no AI configured or no API key found (run: sudo dazfire-ai-setup), or use --offline.")
             return 2
         ref = {"explain_alert": 1, "explain_device": "02:00:00:00:00:30", "ask": None, "propose": None}[case["task"]]
         if "--offline" in argv:  # offline = pipeline check only; no semantic expectations
@@ -177,7 +178,35 @@ def main(argv=None):
         json.dump({"when": time.ctime(), "model": base.ai_model, "passed": passed, "total": len(results),
                    "cost_usd": round(total_cost, 4), "results": results}, f, indent=1, default=str)
     print(f"\n{passed}/{len(results)} passed · cost ${total_cost:.4f} · report: {report}")
+    if "--offline" not in argv:
+        save_status(base, passed, len(results), report)
+        if passed == len(results):
+            print("Rule drafting is ON for this AI.")
+        elif base.ai_redteam_required:
+            print("Rule drafting stays OFF for this AI: it must pass every case. Explanations still work.")
     return 0 if passed == len(results) else 1
+
+
+def save_status(cfg, passed, total, report):
+    """Record the result for the AI configured now; the AI service reads it to decide
+    whether this exact provider + model + endpoint may draft rules."""
+    path = cfg.ai_redteam_status_file
+    data = {"identity": identity(cfg), "model": cfg.ai_model, "provider": cfg.ai_provider,
+            "passed": passed, "total": total, "when": time.time(), "report": report}
+    try:
+        d = os.path.dirname(path)
+        tmp = path + ".new"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        st = os.stat(d)
+        try:
+            os.chown(tmp, st.st_uid, st.st_gid)   # readable by the AI service, not root-owned
+        except PermissionError:
+            pass
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"WARN: could not save the red-team result ({e}); rule drafting stays off")
 
 
 if __name__ == "__main__":
