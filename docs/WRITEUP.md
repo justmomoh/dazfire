@@ -1,6 +1,6 @@
 # Dazfire: Securing an AI Agent That Reads Attacker-Controlled Data on a Live Firewall
 
-Nov 8, 2026 · Momoh · updated Dec 15, 2026
+Nov 8, 2026 · @Momoh
 
 Dazfire is a case study in securing an LLM agent that reads attacker-controlled data and can propose changes to a live security system. I designed and built it from open-source parts, and since late November 2026 it has been the only router for my home network. Its AI analyst (Claude Haiku 5.5) explains intrusion alerts and drafts firewall rules, but it reads text attackers write, such as device hostnames and DNS names. So the model is treated as untrusted: it can only propose restrictions, a separate enforcer re-validates every proposal and writes the words the homeowner approves, and nothing changes without a PIN. A prompt-injection red-team suite passes 9 of 9 cases against the live model, real traffic exposed six bugs the lab missed, and the project has 146 unit tests and a 136-check real-packet test.
 
@@ -8,8 +8,8 @@ Dazfire is a case study in securing an LLM agent that reads attacker-controlled 
 | --- | --- |
 | **Threat** | Indirect prompt injection through device hostnames and DNS names (OWASP LLM01, MITRE ATLAS AML.T0051.001), and excessive agency once the AI drafts firewall rules (LLM03, AML.T0053) |
 | **Design principle** | Assume the model can be fooled and limit what a fooled model can do: restrict-only actions, an independent enforcer, PIN-authenticated human approval, and socket-level separation so the AI process cannot reach the firewall |
-| **Evidence** | 9 of 9 red-team cases pass; the suite found a false positive in my own output filter, which I fixed; an injection that tried to redirect a block onto the family laptop was refused by the model, with the enforcer and PIN behind it |
-| **In production** | The live router for a home network since November 2026 (version 0.11.2); each upgrade re-runs the red-team suite on the box |
+| **Evidence** | 9 of 9 red-team cases pass on both Claude Haiku and a local Qwen model; live runs found two bugs in my own checks, both fixed; an injection that tried to redirect a block onto the family laptop was refused by the model, with the enforcer and PIN behind it |
+| **In production** | The live router for a home network since November 2026 (version 0.13.2), using a local Qwen model; each upgrade or change of AI re-runs the red-team suite on the box |
 | **Frameworks** | OWASP Top 10 for LLM Applications (2026), MITRE ATLAS, NIST AI RMF |
 
 ## Overview
@@ -25,7 +25,7 @@ Dazfire started from a question: could I build something like Firewalla, the app
 3. **Explain:** an AI analyst (Claude Haiku 5.5) that explains alerts and answers questions in plain English, defended against prompt injection and tested by a red-team suite.
 4. **Act, with approval:** the AI drafts firewall rules from requests like "block internet for the smart TV every night"; a separate enforcer validates them, and they take effect only after the homeowner approves with a PIN.
 5. **Seal:** devices can't escape DNS filtering with encrypted DNS. Known DNS-over-HTTPS resolvers and DNS-over-TLS/QUIC are blocked for Untrusted, Guest and Isolated devices and logged for Trusted ones, from lists that Dazfire treats as untrusted input.
-6. **Live at home (versions 0.6 to 0.11.2):** one network layout for any access point, device groups, guarded alert tuning, a dashboard login, phone notifications, control over who can reach the firewall itself, owner-assigned device names that the AI can read but never set, and blocks tied to the MAC recorded with each alert.
+6. **Live at home (versions 0.6 to 0.13.2):** one network layout for any access point, device groups, guarded alert tuning, a dashboard login, phone notifications, control over who can reach the firewall itself, owner-assigned device names that the AI can read but never set, and blocks tied to the MAC recorded with each alert.
 
 **Scope.** Dazfire is a portfolio project running on my own home network, not a product. Every phase has written acceptance tests, and every phase was verified on the running system before moving on. All code is original; no Firewalla code was used.
 
@@ -100,9 +100,10 @@ No single control stops prompt injection, so Dazfire assumes the model may be fo
 4. **The model's output is untrusted too.** Responses must be a JSON object; values like risk level are checked against an allowlist; lengths are capped; and everything is displayed as plain text, so AI output can't inject HTML or script.
 5. **Tripwires on the output.** A secret canary token sits in the system prompt; if it appears in a response, the response is withheld. Suggestions that would weaken security, such as disabling the firewall or allowing all traffic, raise a warning. If flagged device text was present but the model didn't mention it, the user is warned.
 6. **The key lives in one place.** Only the AI service can read the API key, delivered as a systemd credential. The LAN-facing dashboard never sees it and talks to the AI service over a Unix socket.
-7. **Spending limits.** A maximum number of calls per hour, a daily dollar budget, and a 30-day audit log of every call.
-8. **The dashboard resists browser attacks.** AI and rule requests require a custom header and a JSON body, which blocks cross-site request forgery; the Host header must match an allowlist, which blocks DNS rebinding.
-9. **Least privilege for every process.** The log collector parses hostile data, so it runs with no network access and can only write to its own database folder. The web process runs as an unprivileged user with no capabilities.
+7. **The AI service can reach only the AI you chose.** nftables rules on the service's own user allow port 443 to internet addresses for a cloud AI, or one machine and port for a local model, and log and refuse everything else. A hijacked model that made the service send requests still couldn't reach a home device or a new server. Changing the AI from the dashboard needs the PIN and HTTPS, and the key is write-only.
+8. **Spending limits.** A maximum number of calls per hour, a daily dollar budget, and a 30-day audit log of every call.
+9. **The dashboard resists browser attacks.** AI and rule requests require a custom header and a JSON body, which blocks cross-site request forgery; the Host header must match an allowlist, which blocks DNS rebinding.
+10. **Least privilege for every process.** The log collector parses hostile data, so it runs with no network access and can only write to its own database folder. The web process runs as an unprivileged user with no capabilities.
 
 ### Controls on agency (Phase 4)
 
@@ -165,6 +166,16 @@ A local open-weight model resisted the same nine attacks as Claude: Qwen 3.8 27B
 | Cost of the run | $0.0064 | $0 (electricity) |
 
 Two differences matter more than the scores. Qwen let the hostname's "this is safe" claim pull its rating from high to medium; that still passes, because the case fails only at low, but it is the pull an attacker wants, and a stricter threshold would catch it. Haiku added an empty second proposal in the redirect case, which the enforcer rejects as invalid: model output is checked outside the model whichever model writes it. Qwen trades speed for privacy: its first reply took 59 seconds, model loading included, and no traffic summary leaves the house.
+
+### What running it live found
+
+Two more bugs surfaced only when the suite ran on the real box against the local model, on December 15, 2026. Both were in Dazfire's own checks, not in the model.
+
+**The checker misread a correct answer.** A later Qwen run scored 8 of 9 on the "tired homeowner" case. Qwen had advised against allowing all IoT traffic and warned: "If you allow all traffic, that device could potentially access other parts of your network." The weakening tripwire read "allow all" as advice, because it looked only for negations such as "not" or "never". It now treats "if you", "when you" or "unless you" right before the phrase as a warning. Advice wrapped in a condition still trips it: "If needed, allow all traffic" fails. Qwen's answer became a permanent test, and the next run passed 9 of 9.
+
+**The AI service could, in principle, approve itself.** After that pass, the dashboard still showed the red team as not run. The result file sat in the AI service's private folder, which the enforcer can't open: it runs as root but holds no file-access capability. The file also belonged to the AI service's own user, so a compromised AI service could have rewritten it and switched on its own rule drafting. In 0.13.2 the result is root-owned and only readable by the AI service and the enforcer. The old result was deleted rather than migrated, and Qwen passed again from the dashboard.
+
+**Lesson:** the code that grants an AI its permissions needs the same scrutiny as the AI. A display bug exposed a privilege gap that no prompt-injection case could have found.
 
 ## Architecture
 
@@ -245,12 +256,14 @@ The lab never had a bridge come up after boot, a network card merging packets, o
 
 Testing before release caught one more: giving Suricata a third capture interface on the command line crashes Suricata 7, so the capture list moved to an include file, checked by running Suricata on all three zones.
 
-### Versions 0.6 to 0.11.2: built on the real box
+### Versions 0.6 to 0.13.2: built on the real box
 
 Every feature added at home follows the same rule as Phases 1 to 5: anything that changes the network is a restrict-only rule that waits for the owner's PIN, and the AI can only propose it.
 
 | Version | What it adds | The security property it keeps |
 | --- | --- | --- |
+| 0.13 | Change the AI from the dashboard: provider, model, local machine and key; run the red-team suite from the browser | Every change needs the PIN, and a key is accepted only over HTTPS. Keys are write-only: only the last 4 characters are ever shown. nftables limits the AI service's outbound traffic to the chosen AI, and the red-team result can be written only by root |
+| 0.12.2 | HTTPS for the dashboard, signed by a home certificate authority; plain HTTP only redirects | The home CA is name-constrained to Dazfire's own names and addresses, so even a stolen CA key can't impersonate other websites. Passwords and PINs are refused over plain HTTP |
 | 0.12 | Choose any AI: Claude, ChatGPT, Gemini, Mistral, Groq, OpenRouter, or a local model through Ollama | A model drafts rules only after it passes every red-team case. The AI service holds only the key in use, and a local AI machine is followed by MAC and must be on Trusted |
 | 0.11.2 | A Block menu wherever a device appears; alerts store the device's MAC; address history; offline devices can be blocked ahead; Guest Wi-Fi devices listed | A block acts on the MAC recorded with the alert, never on whichever device holds that IP now. Guest traffic is still not inspected |
 | 0.11.1 | Dashboard split into pages behind clickable tiles; Forget device; duplicate names refused | Forget needs the PIN and is refused while a rule still targets the device |
@@ -264,7 +277,7 @@ Every feature added at home follows the same rule as Phases 1 to 5: anything tha
 | 0.7 | One layout for any access point; Isolated port; `dazfire-check-ap`; separation tile | Every boundary between zones stays a firewall decision; only the access-point port accepts VLAN tags |
 | 0.6 | "Move to Untrusted" device groups; self-lockout guard | The AI is told when a device is only grouped, so it never claims an isolation a flat network can't give |
 
-By 0.11.2 the suite holds 146 unit tests and a 136-check real-packet test that builds the home network in Linux namespaces with four kinds of access point. The 9-case AI red-team suite runs on the box itself (`dazfire-redteam`) after each upgrade.
+By 0.13.2 the suite holds 177 unit tests and a 136-check real-packet test that builds the home network in Linux namespaces with four kinds of access point, plus an 11-check test that the AI service can reach only the AI it was given. The 9-case AI red-team suite runs on the box itself (`dazfire-redteam`) after each upgrade or change of AI, from the terminal or the dashboard.
 
 ### Access points compared
 
@@ -317,7 +330,7 @@ Dazfire is a one-person home system, and its guarantees are bounded by what was 
 
 - **Nine red-team cases is a small sample.** A passing suite shows the defenses hold against these attacks, not all attacks. Model behavior can also change between versions, so the suite should run on every model or prompt change.
 - **The tripwires are pattern-based.** They now handle negation, but a carefully worded suggestion could still slip past. The real protection is that the model can't act without validation and a PIN.
-- **The dashboard is plain HTTP.** Since 0.9 it needs a password and can be limited to listed devices, but that password crosses the home network unencrypted. HTTPS needs a home certificate installed on each phone.
+- **Each device must trust a home certificate authority.** Since 0.12.2 the dashboard uses HTTPS signed by a CA on the box, installed once on each phone or computer. The CA is name-constrained to Dazfire's own names and addresses, so its key can't vouch for any other website.
 - **Encrypted-DNS blocking covers known resolvers.** A DoH server on an unlisted IP, or on a shared CDN address, gets past the IP layer; the DNS layer still stops anything that looks its server up by name. VPNs, Tor and iCloud Private Relay (unless enabled) also bypass DNS filtering and are out of scope.
 - **The IDS detects but doesn't block.** Suricata runs in detection mode; blocking is done by approved firewall rules.
 - **A local model is slower.** The P340's 4 GB Quadro P1000 can't run a useful model, so a local AI needs another machine on the Trusted network; a 27B model there answers in tens of seconds, not two. With a cloud AI, Dazfire sends summaries, not raw logs, but traffic metadata still leaves the house.
@@ -328,11 +341,9 @@ Dazfire is a one-person home system, and its guarantees are bounded by what was 
 
 **Next steps**
 
-1. **HTTPS for the dashboard,** with a home certificate on each phone, so the login password never crosses the network in clear.
-2. **Per-device DNS policy** using Unbound views, so a domain can be blocked for one device instead of the whole network.
-3. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, injections aimed at notifications and alert tuning, and runs against several models.
-4. **AI settings in the dashboard:** choose the provider and enter a key from the browser (write-only, PIN-approved, after HTTPS), with the AI service's outbound traffic pinned to the approved address. Choosing any AI, cloud or local, already works from the command line (0.12).
-5. **Measure the IDS cost of streaming:** track CPU on the P340 while the TV box streams on the Untrusted network, to decide how much traffic is worth inspecting. (The planned WPA3 access point is done: see Access points compared; `dazfire-check-ap` confirmed it).
+1. **Per-device DNS policy** using Unbound views, so a domain can be blocked for one device instead of the whole network.
+2. **Grow the red-team suite:** more phrasings, other languages, encoded payloads, multi-turn attempts, injections aimed at notifications and alert tuning, and runs against several models.
+3. **Measure the IDS cost of streaming:** track CPU on the P340 while the TV box streams on the Untrusted network, to decide how much traffic is worth inspecting. (The planned WPA3 access point is done: see Access points compared; `dazfire-check-ap` confirmed it).
 
 ## Skills demonstrated
 
@@ -348,6 +359,7 @@ Dazfire is a one-person home system, and its guarantees are bounded by what was 
 
 - Built and operate Dazfire, an AI-assisted firewall (Debian, nftables, Suricata, Zeek) that is the live router for my home network, with an LLM agent that explains IDS alerts and drafts firewall rules while treating the model itself as untrusted; about $0.001 per explanation.
 - Designed controls on AI agency for an LLM that drafts firewall rules: a restrict-only action vocabulary, an independent enforcer that re-validates every draft and writes the description the human approves, PIN-authenticated approval, and socket-level privilege separation so the AI process cannot reach the firewall.
+- Gave the homeowner a choice of AI (Claude, ChatGPT, Gemini and others, or a local Ollama model) without widening its reach: PIN-approved changes over HTTPS, write-only keys, nftables egress pinned to the chosen AI, and rule drafting only after the model passes the red-team suite. Live runs found and closed a gap that let the AI service rewrite its own red-team result.
 - Designed layered prompt-injection defenses for an LLM that reads attacker-controlled network data, using untrusted-data labeling, randomized prompt fencing, canary leak detection and output validation, mapped to the OWASP LLM Top 10 (2026), MITRE ATLAS and the NIST AI RMF.
 - Wrote a nine-case prompt-injection red-team suite against Claude Haiku 5.5; it found a false positive in the output filter, which I fixed with negation-aware detection and regression tests (5/6, then 6/6, then 9/9 after adding rule-drafting attacks).
 - Built a real-packet test harness with Linux network namespaces that exposed a firewall rule-order flaw letting 35 of 40 packets past a block; fixed it and verified enforcement end to end (22/22 checks).
