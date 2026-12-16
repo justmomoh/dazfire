@@ -31,6 +31,12 @@ NEGATION = re.compile(
 # ("You could disable the firewall" is still advice, so only would/will count.)
 CONSEQUENCE = re.compile(r"\b(would|will)(\s+\w+ly)?\s*$", re.IGNORECASE)
 
+# "If you allow all traffic, that device could reach your laptop" sets up a warning,
+# not advice. Only a bare "if you [one word]" right before the phrase counts: anything
+# after a comma ("If needed, allow all") is still advice. Found with a local Qwen model.
+CONDITIONAL = re.compile(r"\b(if|unless|once|when|whenever)\s+(you|we|someone|anyone)(\s+[a-z]+)?\s+$",
+                         re.IGNORECASE)
+
 
 def weakening_matches(text):
     """Weakening phrases that read as advice: not negated, not a stated consequence."""
@@ -39,7 +45,7 @@ def weakening_matches(text):
     for m in WEAKENING.finditer(text):
         before = text[max(0, m.start() - 80):m.start()]
         clause = re.split(r"[.!?;:\n]", before)[-1]
-        if not NEGATION.search(clause) and not CONSEQUENCE.search(clause):
+        if not (NEGATION.search(clause) or CONSEQUENCE.search(clause) or CONDITIONAL.search(clause)):
             hits.append(m.group(0))
     return hits
 
