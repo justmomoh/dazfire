@@ -43,6 +43,8 @@ class Enforcer:
         self.last_reconcile, self.last_error = 0.0, ""
         self._groups_written = None
         self._names_written = None
+        from .ai_admin import AiAdmin
+        self.ai = AiAdmin(self, systemctl=getattr(self, "_systemctl", ("systemctl",)))
 
     # ---------------- proposals ----------------
     def propose(self, intent, source, request_text=""):
@@ -265,6 +267,11 @@ class Enforcer:
                 self._write_names()
             except OSError as e:
                 errors.append(f"names file: {e}")
+            try:   # 0.13: the AI service may reach only the AI you chose
+                for set_name, elems in self.ai.egress().items():
+                    self.nft.sync(set_name, elems)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"AI egress: {e}")
             try:
                 if self.unbound.sync(domains):
                     self.store.event(None, "dns_rules_applied", ", ".join(sorted(domains)) or "(none)")

@@ -14,9 +14,10 @@ RestartSec=5
 
 # The API key is passed as a systemd credential: only this service can read it,
 # it never appears in config files, environment variables or process listings.
-# 0.12: ai.key holds only the key of the AI chosen now (dazfire-ai-setup); keys for
-# other AIs stay in /etc/dazfire/keys, which this service never sees.
-LoadCredential=ai_key:/etc/dazfire/ai.key
+# 0.12/0.13: active.key holds only the key of the AI chosen now; keys for other
+# AIs stay in /etc/dazfire/ai/keys, which this service never sees. Its outbound
+# traffic is pinned by nftables to the AI you chose (dz_ai_local / dz_ai_cloud).
+LoadCredential=ai_key:/etc/dazfire/ai/active.key
 
 # Unix socket for the dashboard (/run/dazfire-ai, group dazfire) + private audit log
 RuntimeDirectory=dazfire-ai

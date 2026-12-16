@@ -37,6 +37,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/rules":
             return self._json(200, self.enf.overview())
+        if self.path == "/ai":
+            return self._json(200, self.enf.ai.status())
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
@@ -59,6 +61,12 @@ class Handler(BaseHTTPRequestHandler):
                 out = self.enf.rename(req.get("mac"), req.get("name"), req.get("pin"))
             elif self.path == "/forget":
                 out = self.enf.forget(req.get("mac"), req.get("pin"))
+            elif self.path == "/ai/set":
+                out = self.enf.ai.set(req)
+            elif self.path == "/ai/forget-key":
+                out = self.enf.ai.forget_key(req)
+            elif self.path == "/ai/redteam":
+                out = self.enf.ai.start_redteam()
             elif self.path == "/remove":
                 out = self.enf.remove(req.get("id"), req.get("pin"))
             else:

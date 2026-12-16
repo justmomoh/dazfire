@@ -21,6 +21,7 @@ class FakeNft:
         self.sets = {"dz_quarantine": set(), "dz_noinet": set(), "dz_untrusted": set(), "dz_block_v4": set()}
 
     def sync(self, name, desired):
+        self.sets.setdefault(name, set())
         added, removed = desired - self.sets[name], self.sets[name] - desired
         self.sets[name] = set(desired)
         return sorted(added), sorted(removed)

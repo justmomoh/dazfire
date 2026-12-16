@@ -130,8 +130,13 @@ class Config:
         cp.read_dict(DEFAULTS)
         cp.read(path)
         # 0.12: the AI choice lives in its own file next to the main config
-        self.ai_conf_path = os.path.join(os.path.dirname(path) or ".", "ai.conf")
-        cp.read(self.ai_conf_path)
+        self.path = path
+        # 0.12 wrote ai.conf next to this file; 0.13 keeps it in ai/ (which the enforcer
+        # may write, after a PIN). The newer one wins.
+        here = os.path.dirname(path) or "."
+        cp.read([os.path.join(here, "ai.conf"), os.path.join(here, "ai", "ai.conf")])
+        self.ai_conf_path = os.path.join(here, "ai", "ai.conf")
+        self.ai_store_dir = os.path.join(here, "ai")
         self.cp = cp
         self.db = cp["paths"]["db"]
         self.inventory_db = self.db   # the real device list, even when a test swaps self.db

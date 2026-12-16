@@ -1,0 +1,8 @@
+[Unit]
+Description=Dazfire: prompt-injection red-team suite for the AI in use (started from the dashboard)
+After=dazfire-ai.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dazfire-redteam
+TimeoutStartSec=45min

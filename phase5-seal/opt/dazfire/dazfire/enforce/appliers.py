@@ -40,8 +40,10 @@ class Nft:
         out = set()
         for item in data.get("nftables", []):
             for e in (item.get("set") or {}).get("elem", []) or []:
-                if isinstance(e, str):
-                    out.add(_norm(set_name, e))
+                if isinstance(e, (str, int)):
+                    out.add(_norm(set_name, str(e)))
+                elif isinstance(e, dict) and "concat" in e:  # address . port (0.13)
+                    out.add(_norm(set_name, " . ".join(str(x) for x in e["concat"])))
                 elif isinstance(e, dict) and "prefix" in e:
                     out.add(_norm(set_name, f"{e['prefix']['addr']}/{e['prefix']['len']}"))
                 elif isinstance(e, dict) and "elem" in e:  # element with metadata

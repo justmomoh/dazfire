@@ -409,3 +409,38 @@ If you added the dashboard to the home screen, remove that icon and add it again
 - the cookie is Secure;
 - a silent client can't stall the server;
 - the name constraints reject a rogue certificate.
+
+## 14. Version 0.13: change the AI from the dashboard
+
+A new **AI** page (top menu) shows which AI Dazfire uses and lets you change it from the browser. `sudo dazfire-ai-setup` still works and does the same thing.
+
+### What the page shows
+
+- The AI, model, address and price in use, and whether a key is set (only its last 4 characters, e.g. `…WXYZ`).
+- The red-team result for this exact AI, and a **Run the red-team suite** button. It runs on the box in the background; a local model can take several minutes. Rule drafting stays off until all nine attacks pass.
+- Saved keys for other AIs, so switching back needs no re-typing. Any key not in use can be forgotten (PIN).
+
+### Changing the AI
+
+- Pick Claude, ChatGPT, Gemini, Mistral, Groq, OpenRouter, a local model, or any OpenAI-compatible address.
+- For a local model, pick the machine from your Trusted devices, then **List its models**. Dazfire follows the machine by its MAC, so a new DHCP address doesn't break it.
+- Every change needs your **approval PIN**. A key can only be sent over **HTTPS**; the page refuses otherwise.
+- A key is write-only: it goes straight to the enforcer, is stored root-only in `/etc/dazfire/ai/keys/`, and is never sent back to the browser or written to any log. The AI service only receives the key in use (`/etc/dazfire/ai/active.key`).
+- Changing the AI resets the red-team result, so rule drafting is off until the new AI passes.
+
+### The AI service can only reach the AI you chose
+
+New firewall rules apply to everything the `dazfire-ai` service sends:
+- a cloud AI: port 443 on internet addresses only, never your home network;
+- a local model: only that machine's current address and port, nothing else on your network and nothing on the internet;
+- anything else is logged (`dz-ai-egress`) and refused.
+
+The enforcer updates these rules whenever you change the AI or the local machine's address changes. So a prompt injection that tricked the AI into making requests could still not reach your devices or send data anywhere new.
+
+### Files moved
+
+The installer moves the AI settings and keys into one folder, `/etc/dazfire/ai/` (`ai.conf`, `active.key`, `keys/`). Nothing to do by hand; your current AI (Qwen on your Ollama machine) stays selected.
+
+### Tests
+
+174 unit tests. New ones: wrong PIN changes nothing; the key never appears in the status or the event log; the firewall pins follow a cloud AI, a local machine, an address change and a custom home server; a local AI on the IoT network is refused; the key in use can't be forgotten; the red team can't be started twice a minute; a key over plain HTTP is refused. A real-packet test (11 checks) proves the AI service reaches only the chosen machine and port.

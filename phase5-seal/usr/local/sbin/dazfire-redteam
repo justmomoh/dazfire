@@ -6,8 +6,7 @@
 #   sudo dazfire-redteam --offline  pipeline check only, no AI calls
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-redteam"; exit 1; }
-export DAZFIRE_KEY_FILE=/etc/dazfire/ai.key
-[[ -s $DAZFIRE_KEY_FILE ]] || export DAZFIRE_KEY_FILE=/etc/dazfire/anthropic.key   # older installs
+export DAZFIRE_KEY_FILE=/etc/dazfire/ai/active.key
 # Reports go to one place (0.12.1): before, they landed in whatever folder you were in,
 # even /opt/dazfire, which the installer replaces
 export DAZFIRE_REPORT_DIR="${DAZFIRE_REPORT_DIR:-/var/lib/dazfire-redteam}"

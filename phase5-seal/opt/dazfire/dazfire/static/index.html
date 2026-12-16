@@ -36,6 +36,7 @@
     <a href="#/dns" data-nav="dns">Encrypted DNS</a>
     <a href="#/protection" data-nav="protection">Protection</a>
     <a href="#/rules" data-nav="rules">Rules <span id="nav-pending" class="badge hidden"></span></a>
+    <a href="#/ai" data-nav="ai">AI</a>
   </nav>
 
   <main>
@@ -207,6 +208,47 @@
         <h3>Active rules</h3>
         <div id="rules-active"></div>
         <details class="history"><summary>History</summary><div id="rules-history"></div></details>
+      </section>
+    </div>
+    <!-- ================= AI SETTINGS (0.13) ================= -->
+    <div data-page="ai" class="hidden">
+      <section class="card">
+        <div class="card-head"><h2>AI in use</h2><a href="#/" class="more">← Home</a></div>
+        <div class="facts" id="ai-facts"></div>
+        <div id="ai-rt-box" class="rename">
+          <span id="ai-rt-text"></span>
+          <button type="button" class="small" id="ai-rt-run">Run the red-team suite</button>
+          <span id="ai-rt-msg" class="rule-msg"></span>
+          <div class="hint">Nine prompt-injection attacks, run against this exact AI. Rule drafting is on only after it passes all nine. A local model may take several minutes.</div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Change the AI</h2>
+        <p class="hint">Any choice can only explain and suggest: nothing changes on your network without your PIN. Keys are stored root-only on the firewall and never shown again (only their last 4 characters).</p>
+        <div id="ai-https-warn" class="ai-warn hidden">This page isn't using HTTPS, so API keys can't be sent from it. Open <strong>https://dazfire.home:8080/#/ai</strong> (see <a href="/trust">trusting this device</a>).</div>
+        <form id="ai-form" class="aiform" autocomplete="off">
+          <label>AI <select id="ai-preset"></select></label>
+          <div id="ai-local" class="hidden">
+            <label>Machine running Ollama (Trusted network) <select id="ai-machine"></select></label>
+            <label>Port <input id="ai-port" value="11434" inputmode="numeric" maxlength="5"></label>
+            <button type="button" class="small ghost" id="ai-load-models">List its models</button>
+            <span id="ai-models-msg" class="rule-msg"></span>
+          </div>
+          <label id="ai-url-row" class="hidden">Address (chat-completions URL) <input id="ai-url" placeholder="https://host/v1/chat/completions" maxlength="300"></label>
+          <label>Model <input id="ai-model" list="ai-model-list" maxlength="128" placeholder="as the provider lists it"><datalist id="ai-model-list"></datalist></label>
+          <label id="ai-key-row">API key <input id="ai-key" type="password" maxlength="400" autocomplete="new-password"></label>
+          <div class="ai-prices" id="ai-price-row">
+            <label>Price in, $ per million tokens <input id="ai-pin-price" inputmode="decimal" maxlength="8"></label>
+            <label>Price out, $ per million tokens <input id="ai-pout-price" inputmode="decimal" maxlength="8"></label>
+          </div>
+          <label>Approval PIN <input id="ai-pin" type="password" maxlength="64"></label>
+          <div><button type="submit" id="ai-save">Save and switch</button> <span id="ai-msg" class="rule-msg"></span></div>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Saved keys</h2>
+        <p class="hint">Keys you've entered for other AIs, kept so switching back needs no re-typing. The AI service only ever gets the key in use.</p>
+        <div id="ai-keys"></div>
       </section>
     </div>
   </main>

@@ -267,6 +267,28 @@ class Api:
                 out[d["mac"]] = row
         return list(out.values())
 
+    def ollama_models(self, qs):
+        """Models installed on a Trusted machine running Ollama (GET /api/tags). Only a
+        Trusted device from Dazfire's own list, by MAC; only a port number."""
+        mac = (qs.get("mac", [""])[0] or "").lower()
+        port = qs.get("port", ["11434"])[0] or "11434"
+        if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) or not port.isdigit() or not 0 < int(port) < 65536:
+            return 400, {"error": "bad machine or port"}
+        with self.conn() as c:
+            row = c.execute("SELECT ip, segment FROM devices WHERE mac=?", (mac,)).fetchone()
+        if not row or not row["ip"] or row["segment"] != "lan":
+            return 409, {"error": "that machine isn't online on the Trusted network"}
+        import urllib.request
+        try:
+            with urllib.request.urlopen(f"http://{row['ip']}:{int(port)}/api/tags", timeout=5) as r:
+                data = json.loads(r.read(1024 * 1024))
+        except Exception as e:  # noqa: BLE001
+            return 502, {"error": f"can't reach Ollama on {row['ip']}:{port} ({type(e).__name__}). On that "
+                                  "machine set OLLAMA_HOST=0.0.0.0, restart Ollama, and allow the port "
+                                  "from 10.10.10.1 in its firewall."}
+        names = sorted(str(m.get("name", ""))[:128] for m in data.get("models", []) if isinstance(m, dict))
+        return 200, {"models": [n for n in names if n], "ip": row["ip"]}
+
     @staticmethod
     def _owner(c, ip, ts=None):
         """The device that had `ip` (at time ts, from the address history; else now)."""
@@ -399,7 +421,10 @@ def enf_call(cfg, method, path, payload=None):
 AI_POST = {"/api/ai/explain-alert": "/explain_alert", "/api/ai/explain-device": "/explain_device",
            "/api/ai/ask": "/ask"}
 ENF_POST = {"/api/rules/approve": "/approve", "/api/rules/reject": "/reject", "/api/rules/remove": "/remove",
-            "/api/devices/name": "/name", "/api/devices/forget": "/forget"}   # 0.11: rename a device (PIN checked by the enforcer)
+            "/api/devices/name": "/name", "/api/devices/forget": "/forget",
+            # 0.13 AI settings: the enforcer checks the PIN and keeps the keys
+            "/api/ai/settings": "/ai/set", "/api/ai/forget-key": "/ai/forget-key", "/api/ai/redteam": "/ai/redteam"}
+KEY_PATHS = {"/api/ai/settings"}   # carry an API key: HTTPS only, always
 MANUAL_TYPES = ("quarantine_device", "block_device_internet", "untrust_device")
 # Rule types that would cut the approving device off from this dashboard
 LOCKOUT_TYPES = ("quarantine_device", "untrust_device")
@@ -546,6 +571,13 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/rules":
             code, obj = enf_call(self.api.cfg, "GET", "/rules")
             return self._json(code, obj)
+        if u.path == "/api/ai/settings":
+            code, obj = enf_call(self.api.cfg, "GET", "/ai")
+            if code == 200:
+                obj["https"] = self._tls()
+            return self._json(code, obj)
+        if u.path == "/api/ai/ollama-models":
+            return self._json(*self.api.ollama_models(parse_qs(u.query)))
         if u.path == "/api/alerts/noisy":
             tuned = set()
             code, ov = enf_call(self.api.cfg, "GET", "/rules")
@@ -623,6 +655,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logout":
             self.auth.logout(self._token())
             return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
+        if path in KEY_PATHS and not self._tls():
+            return self._json(403, {"error": "API keys are only accepted over HTTPS. Set it up with "
+                                             "sudo dazfire-tls-setup, then use https://dazfire.home:8080"})
         if path in AI_POST:
             code, obj = ai_call(cfg, "POST", AI_POST[path], payload)
         elif path in ENF_POST:

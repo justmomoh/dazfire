@@ -291,6 +291,18 @@ class TestPatcher(unittest.TestCase):
         self.assertNotIn("$GUEST", self.p.patch(self.base, "log").split("set dz_doh_watch_if")[0]
                          if "define GUEST" not in self.base else "")
 
+    def test_ai_egress_rules(self):
+        """0.13: the AI service's own traffic is pinned in the output chain; idempotent."""
+        a = self.p.patch(self.base, "log", have_user=True)
+        self.assertEqual(self.p.patch(a, "log", have_user=True), a)
+        out = a[a.index("chain output"):]
+        self.assertIn('meta skuid "dazfire-ai" ip daddr . tcp dport @dz_ai_local accept', out)
+        self.assertIn('meta skuid "dazfire-ai" counter reject', out)
+        self.assertEqual(a.count("set dz_ai_local {"), 1)
+        # without the user (nft would refuse the name), no AI rules at all, and none left behind
+        b = self.p.patch(a, "log", have_user=False)
+        self.assertNotIn("dz_ai_", b)
+
     def test_rules_sit_before_established_accept(self):
         t = self.p.patch(self.base, "log")
         fwd = t[t.index("chain forward"):]

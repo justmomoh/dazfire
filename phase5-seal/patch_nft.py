@@ -31,6 +31,11 @@ Version 0.6 additions (device groups):
     root-only include /etc/dazfire/fw/access.nft. The Management port is never
     affected.
 
+11. (0.13) AI egress pinning: the AI service's user may reach only the AI you chose:
+    a local machine's address and port (set dz_ai_local), or public addresses on the
+    provider's HTTPS port (set dz_ai_cloud). Both sets are filled by the enforcer.
+    Skipped when the dazfire-ai user doesn't exist (nft refuses unknown user names).
+
 Usage: patch_nft.py IN OUT [--lan-policy log|block]
 """
 import re
@@ -96,6 +101,52 @@ ENFORCE_BLOCK = """\
         ether saddr @dz_noinet oifname $WAN counter drop
         # ---------------------------------------------------------------------
 """
+
+AI_SETS = """
+    # Dazfire (0.13): where the AI service may connect (filled by the enforcer)
+    set dz_ai_local {
+        type ipv4_addr . inet_service
+        comment "Dazfire: the local AI machine (address . port)"
+    }
+    set dz_ai_cloud {
+        type inet_service
+        comment "Dazfire: ports a cloud AI may use on public addresses (empty for a local AI)"
+    }
+"""
+
+AI_OUTPUT = """\
+        # --- Dazfire AI egress (0.13): the AI service reaches only the AI you chose ---
+        meta skuid "dazfire-ai" oifname "lo" accept
+        meta skuid "dazfire-ai" ip daddr . tcp dport @dz_ai_local accept
+        meta skuid "dazfire-ai" ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } tcp dport @dz_ai_cloud accept
+        meta skuid "dazfire-ai" limit rate 10/minute log prefix "dz-ai-egress " level info
+        meta skuid "dazfire-ai" counter reject with icmpx type admin-prohibited
+        # --- end AI egress ---
+"""
+
+OUT_HOOK = re.compile(r"^(\s*type filter hook output priority filter; policy accept;\s*\n)", re.M)
+
+
+def patch_ai_egress(text, have_user=None):
+    """Idempotent: drop any earlier AI egress pieces, then add them again."""
+    text = re.sub(r"\n    # Dazfire \(0\.13\): where the AI service may connect.*?\n    set dz_ai_cloud \{.*?\n    \}\n",
+                  "\n", text, flags=re.S)
+    text = re.sub(r"\n?        # --- Dazfire AI egress.*?# --- end AI egress ---\n", "\n", text, flags=re.S)
+    if have_user is None:
+        try:
+            import pwd
+            pwd.getpwnam("dazfire-ai")
+            have_user = True
+        except (KeyError, ImportError):
+            have_user = False
+    if not have_user:
+        return text
+    m = re.search(r"\n    set dz_remote_if \{.*?\n    \}\n", text, re.S)
+    if not m or not OUT_HOOK.search(text):
+        raise SystemExit("could not find where to add the AI egress rules")
+    text = text[:m.end()] + AI_SETS + text[m.end():]
+    return OUT_HOOK.sub(lambda mm: mm.group(1) + AI_OUTPUT, text, count=1)
+
 
 FWD_HOOK = re.compile(r"^(\s*type filter hook forward priority filter; policy drop;\s*\n)", re.M)
 
@@ -191,10 +242,11 @@ def doh_sets(lan_policy, guest=False, iot=True, iso=False):
 """
 
 
-def patch(text, lan_policy="log"):
+def patch(text, lan_policy="log", have_user=None):
     if lan_policy not in ("log", "block"):
         raise SystemExit("lan policy must be log or block")
     text = patch_enforcement(text)
+    text = patch_ai_egress(text, have_user)
     text = text.replace("(DoH bypass = Phase 2+)", "(DoH/DoT bypass: Phase 5 rules in chain forward)")
     # remove earlier Phase 5 pieces so the patch is idempotent
     text = re.sub(r"\n    # Known DoH resolver addresses.*?\n    set dz_doh_watch_if \{.*?\n    \}\n", "\n", text, flags=re.S)

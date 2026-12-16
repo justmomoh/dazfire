@@ -65,22 +65,29 @@ install -m 0755 usr/local/sbin/dazfire-admin-devices /usr/local/sbin/dazfire-adm
 install -m 0755 usr/local/sbin/dazfire-remote-access /usr/local/sbin/dazfire-remote-access
 # 0.12: choose any AI (cloud or local); red-team gate for rule drafting
 for c in dazfire-ai-setup dazfire-set-key dazfire-redteam dazfire-tls-setup; do install -m 0755 "usr/local/sbin/$c" "/usr/local/sbin/$c"; done
-# Keys: one root-only file per AI in /etc/dazfire/keys; ai.key = the one in use, the
-# only key the AI service is given. An older install's Anthropic key moves over.
-install -d -m 0700 -o root -g root /etc/dazfire/keys
-if [[ -s /etc/dazfire/anthropic.key && ! -e /etc/dazfire/keys/claude.key ]]; then
-  install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/keys/claude.key
+# AI choice and keys (0.13: all under /etc/dazfire/ai, which the enforcer may write
+# after a PIN). Moves what 0.12 (or an older install) kept elsewhere.
+install -d -m 0750 -o root -g dazfire /etc/dazfire/ai
+install -d -m 0700 -o root -g root /etc/dazfire/ai/keys
+if [[ -d /etc/dazfire/keys ]]; then
+  for f in /etc/dazfire/keys/*.key; do [[ -e $f && ! -e /etc/dazfire/ai/keys/${f##*/} ]] && mv "$f" /etc/dazfire/ai/keys/; done
+  rmdir /etc/dazfire/keys 2>/dev/null || true
 fi
-if [[ ! -e /etc/dazfire/ai.key ]]; then
-  if [[ ! -e /etc/dazfire/ai.conf && -s /etc/dazfire/anthropic.key ]]; then
-    install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/ai.key
-  else
-    install -m 0600 -o root -g root /dev/null /etc/dazfire/ai.key
-  fi
+if [[ -s /etc/dazfire/anthropic.key && ! -e /etc/dazfire/ai/keys/claude.key ]]; then
+  install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/ai/keys/claude.key
 fi
-command -v qrencode >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qrencode >/dev/null 2>&1 || true
+[[ -e /etc/dazfire/ai.conf && ! -e /etc/dazfire/ai/ai.conf ]] && mv /etc/dazfire/ai.conf /etc/dazfire/ai/ai.conf
+[[ -e /etc/dazfire/ai/ai.conf ]] && chown root:dazfire /etc/dazfire/ai/ai.conf && chmod 0640 /etc/dazfire/ai/ai.conf
+if [[ ! -e /etc/dazfire/ai/active.key ]]; then
+  if [[ -s /etc/dazfire/ai.key ]]; then mv /etc/dazfire/ai.key /etc/dazfire/ai/active.key
+  elif [[ ! -e /etc/dazfire/ai/ai.conf && -s /etc/dazfire/anthropic.key ]]; then
+    install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/ai/active.key
+  else install -m 0600 -o root -g root /dev/null /etc/dazfire/ai/active.key; fi
+fi
+rm -f /etc/dazfire/ai.key
+chmod 0600 /etc/dazfire/ai/active.key; chown root:root /etc/dazfire/ai/active.key
 for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service dazfire-ai.service \
-         dazfire-tls-renew.service dazfire-tls-renew.timer; do
+         dazfire-tls-renew.service dazfire-tls-renew.timer dazfire-redteam.service; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
 done
 # 0.8: alert tuning file (the enforcer writes it; Suricata reads it) and

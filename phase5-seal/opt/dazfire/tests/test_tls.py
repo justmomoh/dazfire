@@ -157,6 +157,27 @@ class TestHttps(unittest.TestCase):
                                   server_hostname="www.example.com")
         ls.close()
 
+    def test_api_key_never_over_plain_http(self):
+        """Even on a box without HTTPS, the AI settings (which carry a key) are refused."""
+        plain = web.DualServer(("127.0.0.1", 0), web.Handler)
+        threading.Thread(target=plain.serve_forever, daemon=True).start()
+        try:
+            port = plain.server_address[1]
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            hdr = {"Host": "10.10.10.1", "Content-Type": "application/json", "X-Dazfire-Request": "1"}
+            c.request("POST", "/api/login", json.dumps({"password": "correct horse battery"}), hdr)
+            r = c.getresponse()
+            cookie = r.getheader("Set-Cookie").split(";")[0]
+            r.read()
+            self.assertNotIn("Secure", r.getheader("Set-Cookie"))
+            c.request("POST", "/api/ai/settings", json.dumps({"preset": "chatgpt", "key": "sk-xxxxxxxxxxxxxxxxxxxx"}),
+                      {**hdr, "Cookie": cookie})
+            r = c.getresponse()
+            self.assertEqual(r.status, 403)
+            self.assertIn(b"HTTPS", r.read())
+        finally:
+            plain.shutdown()
+
     def test_tls_off_when_no_certificate(self):
         from dazfire.config import Config
         conf = os.path.join(self.tmp, "c2.conf")

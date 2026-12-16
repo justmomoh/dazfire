@@ -29,6 +29,8 @@ ReadWritePaths=/etc/unbound/unbound.conf.d
 ReadWritePaths=/var/lib/dazfire
 # 0.8: approved IDS alert tuning (Suricata threshold file; reload via signal)
 ReadWritePaths=/etc/suricata/dazfire
+# 0.13: AI settings from the dashboard (after the PIN): the choice and the keys
+ReadWritePaths=/etc/dazfire/ai
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

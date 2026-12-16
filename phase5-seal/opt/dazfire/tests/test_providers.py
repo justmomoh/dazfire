@@ -212,30 +212,63 @@ class TestRedteamGate(unittest.TestCase):
         self.assertIn("gpt-other", identity(self.cfg))
 
 
-class TestSetup(unittest.TestCase):
-    def test_render_conf(self):
-        t = S.render_conf({"preset": "chatgpt", "provider": "openai", "model": "gpt-x",
-                           "api_url": "https://api.openai.com/v1/chat/completions",
-                           "token_param": "max_completion_tokens", "endpoint_mac": ""})
-        self.assertIn("[ai]", t)
-        self.assertIn("model = gpt-x", t)
-        self.assertNotIn("key", t.split("\n", 1)[1].replace("keys are", ""))   # never a secret in ai.conf
+class TestStore(unittest.TestCase):
+    """0.13: one validated way to save the AI choice (setup command and dashboard)."""
+    def setUp(self):
+        self.base = tempfile.mkdtemp() + "/ai"
 
-    def test_render_conf_refuses(self):
-        base = {"preset": "custom", "provider": "openai", "model": "m", "endpoint_mac": ""}
-        for url in ("http://203.0.113.5/v1/chat/completions", "ftp://x", "https://ok\n[paths]"):
-            with self.assertRaises(ValueError, msg=url):
-                S.render_conf({**base, "api_url": url})
-        with self.assertRaises(ValueError):
-            S.render_conf({**base, "api_url": "https://x/v1", "model": "m\ndb = /tmp/evil"})
-        S.render_conf({**base, "api_url": "http://10.10.10.50:1234/v1/chat/completions"})   # LAN http is fine
+    def test_save_and_keys(self):
+        from dazfire.ai import store
+        c = store.save({"preset": "chatgpt", "model": "gpt-x"}, "sk-test-0123456789abcdef", self.base)
+        self.assertEqual(c["api_url"], "https://api.openai.com/v1/chat/completions")   # fixed for a preset
+        conf = open(f"{self.base}/ai.conf").read()
+        self.assertIn("model = gpt-x", conf)
+        self.assertNotIn("sk-test", conf)                                          # no secret in ai.conf
+        self.assertEqual(open(f"{self.base}/active.key").read(), "sk-test-0123456789abcdef")
+        self.assertEqual(oct(os.stat(f"{self.base}/active.key").st_mode & 0o777), "0o600")
+        # switch to Claude without a key: refused; with one: saved separately
+        with self.assertRaisesRegex(store.BadChoice, "needs an API key"):
+            store.save({"preset": "claude", "model": "claude-haiku-5-5"}, None, self.base)
+        store.save({"preset": "claude", "model": "claude-haiku-5-5"}, "sk-ant-0123456789abcdefgh", self.base)
+        # back to ChatGPT with no key typed: its saved key is used again
+        store.save({"preset": "chatgpt", "model": "gpt-x"}, None, self.base)
+        self.assertEqual(open(f"{self.base}/active.key").read(), "sk-test-0123456789abcdef")
+        self.assertEqual(store.saved_keys(self.base), ["chatgpt", "claude"])
+        self.assertEqual(store.key_tail("sk-test-0123456789abcdef"), "…cdef")
+
+    def test_local_model_never_gets_a_cloud_key(self):
+        from dazfire.ai import store
+        store.save({"preset": "chatgpt", "model": "gpt-x"}, "sk-test-0123456789abcdef", self.base)
+        c = store.save({"preset": "ollama", "model": "qwen-test", "endpoint_mac": PC.upper(), "port": "11434"},
+                       None, self.base)
+        self.assertEqual((c["endpoint_mac"], c["api_url"]), (PC, "http://{device}:11434/api/chat"))
+        self.assertEqual(open(f"{self.base}/active.key").read(), "")
+
+    def test_refusals(self):
+        from dazfire.ai import store
+        bad = [{"preset": "evil", "model": "m"},
+               {"preset": "chatgpt", "model": "gpt\ndb = /tmp/x"},
+               {"preset": "custom", "model": "m", "api_url": "http://203.0.113.5/v1/chat/completions"},
+               {"preset": "custom", "model": "m", "api_url": "ftp://x"},
+               {"preset": "custom", "model": "m", "api_url": "https://ok/x\n[paths]"},
+               {"preset": "ollama", "model": "m", "endpoint_mac": "nope"},
+               {"preset": "ollama", "model": "m", "endpoint_mac": PC, "port": "99999"},
+               {"preset": "chatgpt", "model": "m", "price_in_per_mtok": "-1"}]
+        for b in bad:
+            with self.assertRaises(store.BadChoice, msg=str(b)):
+                store.validate(b)
+        with self.assertRaises(store.BadChoice):
+            store.save({"preset": "chatgpt", "model": "m"}, "short", self.base)
+        # a preset's address can't be redirected, whatever is sent
+        self.assertEqual(store.validate({"preset": "gemini", "model": "g", "api_url": "https://evil.example/x"})["api_url"],
+                         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        store.validate({"preset": "custom", "model": "m", "api_url": "http://10.10.10.50:1234/v1/chat/completions"})
 
     def test_conf_override_and_trusted_list(self):
+        from dazfire.ai import store
         tmp = tempfile.mkdtemp()
-        cfg = make_cfg(tmp)
-        with open(f"{tmp}/ai.conf", "w") as f:
-            f.write(S.render_conf({"preset": "ollama", "provider": "ollama", "model": "qwen-test",
-                                   "api_url": "http://{device}:11434/api/chat", "endpoint_mac": PC}))
+        make_cfg(tmp)
+        store.save({"preset": "ollama", "model": "qwen-test", "endpoint_mac": PC}, None, f"{tmp}/ai")
         from dazfire.config import Config
         cfg = Config(f"{tmp}/c.conf")
         self.assertEqual((cfg.ai_provider, cfg.ai_model, cfg.ai_endpoint_mac), ("ollama", "qwen-test", PC))
@@ -250,3 +283,72 @@ class TestSetup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDashboardAiSettings(unittest.TestCase):
+    """0.13: the enforcer changes the AI (after the PIN), pins the AI's traffic, never
+    returns a key; the dashboard only takes keys over HTTPS."""
+    def setUp(self):
+        from tests.test_enforce import setup
+        self.tmp = tempfile.mkdtemp()
+        self.cfg, self.enf = setup(self.tmp, f"[ai]\nredteam_status_file = {self.tmp}/rt.json\n")
+        self.enf.ai.systemctl = ["true"]
+        self.lan_mac = "02:00:00:00:00:10"
+        from tests.test_enforce import LAN_MAC, IOT_MAC
+        self.lan_mac, self.iot_mac = LAN_MAC, IOT_MAC
+
+    def test_pin_and_no_key_echo(self):
+        from dazfire.enforce.core import Refused
+        req = {"preset": "chatgpt", "model": "gpt-x", "key": "sk-test-0123456789abcdefWXYZ", "pin": "000000"}
+        with self.assertRaises(Refused) as cm:
+            self.enf.ai.set(req)
+        self.assertEqual(cm.exception.code, 403)
+        self.assertFalse(os.path.exists(f"{self.tmp}/ai/ai.conf"))
+        out = self.enf.ai.set({**req, "pin": "246810"})
+        self.assertEqual(out["model"], "gpt-x")
+        st = self.enf.ai.status()
+        self.assertEqual((st["preset"], st["model"], st["key_tail"]), ("chatgpt", "gpt-x", "…WXYZ"))
+        self.assertNotIn("sk-test", json.dumps(st))                       # never sent back
+        ev = [e["event"] + " " + (e.get("detail") or "") for e in self.enf.overview()["events"]]
+        self.assertTrue(any("ai_changed" in e and "new key" in e for e in ev))
+        self.assertFalse(any("sk-test" in e for e in ev))                  # never logged
+
+    def test_egress_follows_the_choice(self):
+        self.enf.ai.set({"preset": "chatgpt", "model": "gpt-x", "key": "sk-test-0123456789abcdef", "pin": "246810"})
+        self.assertEqual(self.enf.nft.sets["dz_ai_cloud"], {"443"})
+        self.assertEqual(self.enf.nft.sets["dz_ai_local"], set())
+        self.enf.ai.set({"preset": "ollama", "model": "qwen-test", "endpoint_mac": self.lan_mac, "pin": "246810"})
+        self.assertEqual(self.enf.nft.sets["dz_ai_local"], {"10.10.10.100 . 11434"})
+        self.assertEqual(self.enf.nft.sets["dz_ai_cloud"], set())
+        # the machine gets a new address: the next reconcile re-pins
+        c = db.connect_rw(self.cfg.db)
+        c.execute("UPDATE devices SET ip='10.10.10.140' WHERE mac=?", (self.lan_mac,))
+        c.commit()
+        self.enf.reconcile()
+        self.assertEqual(self.enf.nft.sets["dz_ai_local"], {"10.10.10.140 . 11434"})
+        # a custom server at home: exact address and port, no internet
+        self.enf.ai.set({"preset": "custom", "model": "m", "api_url": "http://10.10.10.50:1234/v1/chat/completions",
+                         "pin": "246810"})
+        self.assertEqual((self.enf.nft.sets["dz_ai_local"], self.enf.nft.sets["dz_ai_cloud"]),
+                         ({"10.10.10.50 . 1234"}, set()))
+
+    def test_local_ai_must_be_trusted_and_online(self):
+        from dazfire.enforce.core import Refused
+        with self.assertRaisesRegex(Refused, "Trusted"):
+            self.enf.ai.set({"preset": "ollama", "model": "q", "endpoint_mac": self.iot_mac, "pin": "246810"})
+
+    def test_forget_key_and_redteam(self):
+        from dazfire.enforce.core import Refused
+        self.enf.ai.set({"preset": "chatgpt", "model": "gpt-x", "key": "sk-test-0123456789abcdef", "pin": "246810"})
+        self.enf.ai.set({"preset": "claude", "model": "claude-haiku-5-5", "key": "sk-ant-0123456789abcdefgh",
+                         "pin": "246810"})
+        with self.assertRaisesRegex(Refused, "in use"):
+            self.enf.ai.forget_key({"preset": "claude", "pin": "246810"})
+        with self.assertRaises(Refused):
+            self.enf.ai.forget_key({"preset": "chatgpt", "pin": "nope"})
+        self.enf.ai.forget_key({"preset": "chatgpt", "pin": "246810"})
+        self.assertEqual(self.enf.ai.status()["saved_keys"], ["claude"])
+        self.assertTrue(self.enf.ai.start_redteam()["started"])
+        with self.assertRaises(Refused) as cm:
+            self.enf.ai.start_redteam()                                    # once a minute at most
+        self.assertEqual(cm.exception.code, 429)

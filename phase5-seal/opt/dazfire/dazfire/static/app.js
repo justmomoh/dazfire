@@ -44,7 +44,11 @@ function withRange(path) { return path + (path.includes("?") ? "&" : "?") + "hou
 async function api(path) {
   const r = await fetch(path, { cache: "no-store" });
   if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
-  if (!r.ok) throw new Error(path + " " + r.status);
+  if (!r.ok) {
+    let msg = "";
+    try { msg = (await r.json()).error || ""; } catch (e) { /* not JSON */ }
+    throw new Error(msg || (path.split("?")[0] + " " + r.status));
+  }
   return r.json();
 }
 
@@ -180,7 +184,7 @@ let route = { page: "home", arg: "" };
 function parseHash() {
   const parts = (location.hash || "#/").replace(/^#\/?/, "").split("/");
   const page = parts[0] || "home";
-  const known = ["home", "devices", "device", "alerts", "blocks", "dns", "protection", "rules"];
+  const known = ["home", "devices", "device", "alerts", "blocks", "dns", "protection", "rules", "ai"];
   return known.includes(page) ? { page, arg: decodeURIComponent(parts[1] || "") } : { page: "home", arg: "" };
 }
 
@@ -194,6 +198,7 @@ function showPage() {
   const navKey = route.page === "device" ? "devices" : route.page;
   for (const a of $$("[data-nav]")) a.classList.toggle("active", a.dataset.nav === navKey);
   closeRename(); closeForget();
+  if (route.page === "ai") aiFormFilled = false;
   window.scrollTo(0, 0);
   refresh();
 }
@@ -253,7 +258,7 @@ async function loadHome() {
     const rtText = rt.state === "passed" ? "red team " + rt.passed + "/" + rt.total
       : rt.state === "failed" ? "red team failed: drafting off" : "not red-teamed: drafting off";
     tiles.push(tile("AI: " + (u.model || u.provider), "$" + Number(u.cost_today_usd).toFixed(3) + " / $" +
-      Number(u.daily_budget_usd).toFixed(2) + " today", "#/rules", u.rule_drafting ? "" : "warn", rtText));
+      Number(u.daily_budget_usd).toFixed(2) + " today", "#/ai", u.rule_drafting ? "" : "warn", rtText));
   } catch (e) { tiles.push(tile("AI", "offline", "#/")); }
   $("#tiles").replaceChildren(...tiles);
   const trs = fill("#home-active", active.devices.map((d) => [nameCell(d), segBadge(d.segment), mono(ipText(d.ip)), ago(d.last_seen)]),
@@ -503,8 +508,151 @@ async function loadProtection() {
 }
 
 // ---------------- refresh ----------------
+// ---------------- AI settings (0.13) ----------------
+let aiState = null, aiFormFilled = false;
+const RT_TEXT = { passed: "Red team: passed", failed: "Red team: failed", not_run: "Red team: not run for this AI" };
+
+async function loadAi() {
+  const s = await api("/api/ai/settings");
+  aiState = s;
+  const p = s.presets.find((x) => x.id === s.preset) || { label: s.preset };
+  const where = s.endpoint ? (s.endpoint.name || "machine") + " · " + (s.endpoint.ip || "offline") + " · " + s.endpoint_mac
+    : s.api_url;
+  const rt = s.redteam || { state: "not_run" };
+  $("#ai-facts").replaceChildren(
+    fact("AI", p.label), fact("Model", s.model), fact("Address", where),
+    fact("Key", s.key_set ? "set, ends " + s.key_tail : (p.needs_key ? "missing" : "not needed")),
+    fact("Price per M tokens", "$" + s.price_in + " in / $" + s.price_out + " out"),
+    fact("Rule drafting", rt.state === "passed" ? "on" : "off until the red team passes"));
+  $("#ai-rt-text").textContent = (RT_TEXT[rt.state] || rt.state) +
+    (rt.total ? " " + rt.passed + "/" + rt.total : "") + (rt.when ? " · " + clock(rt.when) : "");
+  $("#ai-rt-text").className = rt.state === "passed" ? "dot on" : "dot";
+  $("#ai-rt-run").disabled = !!s.redteam_running;
+  $("#ai-rt-msg").textContent = s.redteam_running ? "Running… (this page updates by itself)" : "";
+  $("#ai-https-warn").classList.toggle("hidden", !!s.https);
+  $("#ai-save").disabled = !s.https;
+  const keys = el("div", null, "btns");
+  if (!s.saved_keys.length) keys.append(el("span", "No saved keys.", "muted"));
+  for (const k of s.saved_keys) {
+    const lab = (s.presets.find((x) => x.id === k) || { label: k }).label;
+    const row = el("span", null, "keyrow");
+    row.append(el("span", lab + (k === s.preset ? " (in use)" : "")));
+    if (k !== s.preset) {
+      const pin = el("input"); pin.type = "password"; pin.placeholder = "PIN"; pin.maxLength = 64; pin.size = 8;
+      const b = el("button", "Forget", "small ghost");
+      const m = el("span", "", "rule-msg");
+      b.addEventListener("click", () => forgetKey(k, pin, b, m));
+      row.append(pin, b, m);
+    }
+    keys.append(row);
+  }
+  $("#ai-keys").replaceChildren(keys);
+  if (!aiFormFilled) fillAiForm(s);
+}
+
+function fillAiForm(s) {
+  aiFormFilled = true;
+  $("#ai-preset").replaceChildren(...s.presets.map((p) => {
+    const o = el("option", p.label); o.value = p.id; return o;
+  }));
+  $("#ai-preset").value = s.preset;
+  $("#ai-model").value = s.model;
+  $("#ai-pin-price").value = s.price_in;
+  $("#ai-pout-price").value = s.price_out;
+  if (s.preset === "custom") $("#ai-url").value = s.api_url;
+  aiPresetChanged(true);
+}
+
+async function aiPresetChanged(keepModel) {
+  const s = aiState, id = $("#ai-preset").value;
+  const p = s.presets.find((x) => x.id === id);
+  const local = id === "ollama";
+  $("#ai-local").classList.toggle("hidden", !local);
+  $("#ai-url-row").classList.toggle("hidden", id !== "custom");
+  $("#ai-key-row").classList.toggle("hidden", local);
+  $("#ai-price-row").classList.toggle("hidden", local);
+  if (!keepModel) {
+    $("#ai-model").value = p.model || "";
+    $("#ai-pin-price").value = p.price_in === "" ? "" : p.price_in;
+    $("#ai-pout-price").value = p.price_out === "" ? "" : p.price_out;
+  }
+  const saved = s.saved_keys.includes(id);
+  $("#ai-key").value = "";
+  $("#ai-key").placeholder = saved ? "leave blank to use the saved key" + (id === s.preset ? " (" + s.key_tail + ")" : "")
+    : (p.needs_key ? "paste the API key" : "optional");
+  if (local) {
+    const d = await api("/api/devices?all=1");
+    const trusted = d.devices.filter((x) => x.segment === "lan" && x.ip);
+    $("#ai-machine").replaceChildren(...trusted.map((x) => {
+      const o = el("option", devName(x) + " · " + x.ip); o.value = x.mac; return o;
+    }));
+    if (s.endpoint_mac) $("#ai-machine").value = s.endpoint_mac;
+  }
+}
+$("#ai-preset").addEventListener("change", () => aiPresetChanged(false));
+
+$("#ai-load-models").addEventListener("click", async () => {
+  const msg = $("#ai-models-msg");
+  msg.className = "rule-msg"; msg.textContent = "Asking the machine…";
+  try {
+    const r = await api("/api/ai/ollama-models?mac=" + encodeURIComponent($("#ai-machine").value) +
+      "&port=" + encodeURIComponent($("#ai-port").value));
+    if (r.error) throw new Error(r.error);
+    $("#ai-model-list").replaceChildren(...r.models.map((m) => { const o = el("option"); o.value = m; return o; }));
+    if (r.models.length && !r.models.includes($("#ai-model").value)) $("#ai-model").value = r.models[0];
+    msg.textContent = r.models.length + " model(s): pick one in the Model box.";
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+  }
+});
+
+$("#ai-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = $("#ai-msg"), id = $("#ai-preset").value;
+  msg.className = "rule-msg"; msg.textContent = "Saving…";
+  const body = { preset: id, model: $("#ai-model").value.trim(), pin: $("#ai-pin").value,
+    price_in_per_mtok: $("#ai-pin-price").value, price_out_per_mtok: $("#ai-pout-price").value };
+  if (id === "ollama") { body.endpoint_mac = $("#ai-machine").value; body.port = $("#ai-port").value; }
+  if (id === "custom") body.api_url = $("#ai-url").value.trim();
+  if ($("#ai-key").value) body.key = $("#ai-key").value;
+  try {
+    const r = await post("/api/ai/settings", body);
+    msg.textContent = "Switched to " + r.model + ". Rule drafting is off until it passes the red team: run it above.";
+    $("#ai-key").value = ""; $("#ai-pin").value = "";
+    aiFormFilled = false;
+    setTimeout(loadAi, 1500);
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+  } finally {
+    body.key = ""; body.pin = "";
+  }
+});
+
+$("#ai-rt-run").addEventListener("click", async () => {
+  const msg = $("#ai-rt-msg");
+  msg.className = "rule-msg"; msg.textContent = "Starting…";
+  try {
+    await post("/api/ai/redteam", {});
+    msg.textContent = "Running… (this page updates by itself)";
+    $("#ai-rt-run").disabled = true;
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+  }
+});
+
+async function forgetKey(id, pinInput, button, msg) {
+  button.disabled = true;
+  try {
+    await post("/api/ai/forget-key", { preset: id, pin: pinInput.value });
+    loadAi();
+  } catch (e) {
+    msg.className = "rule-msg err"; msg.textContent = e.message;
+    button.disabled = false;
+  }
+}
+
 const LOADERS = { home: loadHome, devices: loadDevices, device: loadDevice, alerts: loadAlerts,
-  blocks: loadBlocks, dns: loadDns, protection: loadProtection, rules: () => Promise.resolve() };
+  blocks: loadBlocks, dns: loadDns, protection: loadProtection, rules: () => Promise.resolve(), ai: loadAi };
 
 async function refresh() {
   try {
