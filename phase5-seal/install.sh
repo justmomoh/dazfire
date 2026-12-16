@@ -76,6 +76,13 @@ fi
 if [[ -s /etc/dazfire/anthropic.key && ! -e /etc/dazfire/ai/keys/claude.key ]]; then
   install -m 0600 -o root -g root /etc/dazfire/anthropic.key /etc/dazfire/ai/keys/claude.key
 fi
+# 0.13.2: the red-team result moves out of the AI service's private folder, so the
+# dashboard can show it and the AI service can no longer rewrite it
+install -d -m 0750 -o root -g dazfire /var/lib/dazfire-redteam
+chgrp dazfire /var/lib/dazfire-redteam/*.json 2>/dev/null || true
+chmod 0640 /var/lib/dazfire-redteam/*.json 2>/dev/null || true
+# The old result is not carried over: the AI service's user could write it. Re-run once.
+rm -f /var/lib/dazfire-ai/redteam-status.json
 [[ -e /etc/dazfire/ai.conf && ! -e /etc/dazfire/ai/ai.conf ]] && mv /etc/dazfire/ai.conf /etc/dazfire/ai/ai.conf
 [[ -e /etc/dazfire/ai/ai.conf ]] && chown root:dazfire /etc/dazfire/ai/ai.conf && chmod 0640 /etc/dazfire/ai/ai.conf
 if [[ ! -e /etc/dazfire/ai/active.key ]]; then

@@ -19,9 +19,9 @@ The AI reads text that attackers write. Device hostnames, DNS names and TLS name
 | | |
 | --- | --- |
 | Prompt-injection red team | **9/9** against Claude Haiku 5.5 (history: 5/6, then 6/6 after fixing a false positive the suite found) |
-| Automated tests | 175 unit and integration tests, standard library only |
+| Automated tests | 177 unit and integration tests, standard library only |
 | Real-packet harness | 136 checks for the home layout across four access-point types, 22/22 enforcement checks and 21/21 encrypted-DNS checks, all in Linux network namespaces. It caught a rule-order flaw that let 35 of 40 packets past a block |
-| In production | The only router for a home network since November 2026 (v0.13.1) |
+| In production | The only router for a home network since November 2026 (v0.13.2) |
 | Encrypted-DNS bypass | IoT DoH/DoT/DoQ rejected immediately (under 10 ms) against ~1,700 resolver IPs and ~3,500 DoH hostnames; ordinary HTTPS unaffected |
 | AI cost | About $0.0008 per alert explanation; $0.0058 per full red-team run |
 
@@ -41,7 +41,7 @@ Each phase is a self-contained kit with an idempotent installer, a runbook (its 
 | [`hardware/`](hardware/) | Hardware | Lenovo P340 Tiny, one installer: an access-point port where untagged is Trusted, VLAN 30 Untrusted and VLAN 40 Guest (so any AP works, from a plain router to a VLAN AP), an Isolated port, a management port, Trusted/Untrusted device groups by MAC, `dazfire-check-ap`, AP guides; 136-check real-packet test across four AP types |
 | [`docs/`](docs/) | | Write-up, architecture diagram, red-team reports |
 
-`phase5-seal/` holds the latest version of all Python code (v0.13.1). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
+`phase5-seal/` holds the latest version of all Python code (v0.13.2). Earlier phase folders keep each kit as it shipped, so the history is easy to follow.
 
 ## Running the tests
 

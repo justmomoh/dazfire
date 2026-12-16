@@ -10,6 +10,9 @@ export DAZFIRE_KEY_FILE=/etc/dazfire/ai/active.key
 # Reports go to one place (0.12.1): before, they landed in whatever folder you were in,
 # even /opt/dazfire, which the installer replaces
 export DAZFIRE_REPORT_DIR="${DAZFIRE_REPORT_DIR:-/var/lib/dazfire-redteam}"
-install -d -m 0750 "$DAZFIRE_REPORT_DIR"
+# 0.13.2: the result (status.json) lives here too: root writes it; group dazfire
+# (the AI service and, as root without file powers, the enforcer) can only read it
+install -d -m 0750 -o root -g dazfire "$DAZFIRE_REPORT_DIR"
+umask 027
 cd /opt/dazfire
 exec python3 -B -m dazfire.ai.redteam "$@"

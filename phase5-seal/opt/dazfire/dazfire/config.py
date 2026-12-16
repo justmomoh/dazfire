@@ -52,7 +52,9 @@ DEFAULTS = {
         "num_ctx": "16384",               # Ollama context window (its default is too small)
         # Rule drafting only for a model that passed the red-team suite (sudo dazfire-redteam)
         "redteam_required": "yes",
-        "redteam_status_file": "/var/lib/dazfire-ai/redteam-status.json",
+        # 0.13.2: root-owned, group dazfire. The AI service and the enforcer can read it;
+        # only root (sudo dazfire-redteam or the dashboard's run) can write it.
+        "redteam_status_file": "/var/lib/dazfire-redteam/status.json",
         "max_tokens": "4000",
         "timeout": "90",
         "max_calls_per_hour": "30",

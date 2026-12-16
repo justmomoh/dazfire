@@ -207,9 +207,11 @@ def save_status(cfg, passed, total, report):
         tmp = path + ".new"
         with open(tmp, "w") as f:
             json.dump(data, f)
-        st = os.stat(d)
+        # Group-readable (the AI service and the enforcer read it), owned by whoever ran the
+        # suite: root on the box. Never handed to the AI service's own user, which could
+        # otherwise rewrite it and grant itself rule drafting.
         try:
-            os.chown(tmp, st.st_uid, st.st_gid)   # readable by the AI service, not root-owned
+            os.chown(tmp, -1, os.stat(d).st_gid)
         except PermissionError:
             pass
         os.chmod(tmp, 0o640)

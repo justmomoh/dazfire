@@ -352,3 +352,24 @@ class TestDashboardAiSettings(unittest.TestCase):
         with self.assertRaises(Refused) as cm:
             self.enf.ai.start_redteam()                                    # once a minute at most
         self.assertEqual(cm.exception.code, 429)
+
+
+class TestRedteamStatusLocation(unittest.TestCase):
+    """0.13.2: the result must be readable by the enforcer (root without file powers) and
+    the AI service, and writable by neither the AI service nor anyone but root."""
+    def test_default_outside_ai_private_dir(self):
+        from dazfire.config import Config
+        c = Config("/nonexistent.conf")
+        self.assertEqual(c.ai_redteam_status_file, "/var/lib/dazfire-redteam/status.json")
+        self.assertFalse(c.ai_redteam_status_file.startswith(os.path.dirname(c.ai_state_db) + "/"))
+
+    def test_status_not_given_to_dir_owner(self):
+        from dazfire.ai import redteam
+        from dazfire.config import Config
+        tmp = tempfile.mkdtemp()
+        c = Config("/nonexistent.conf")
+        c.ai_redteam_status_file = f"{tmp}/status.json"
+        redteam.save_status(c, 9, 9, "r.json")
+        st = os.stat(c.ai_redteam_status_file)
+        self.assertEqual(st.st_uid, os.getuid())             # whoever ran it (root on the box)
+        self.assertEqual(st.st_mode & 0o777, 0o640)           # group can read, nobody else

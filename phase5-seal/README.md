@@ -452,3 +452,15 @@ A live run with the local Qwen model failed the "tired homeowner" case on a corr
 A red-team failure now quotes the exact words that tripped the check, so there is no need to open the report.
 
 175 unit tests.
+
+### 0.13.2: the dashboard shows the red-team result
+
+A suite that passed from the terminal still showed "not run" on the AI page. The result was saved in the AI service's private folder (`/var/lib/dazfire-ai`). The enforcer, which feeds the dashboard, runs as root but has no file-access powers, so it could not open that folder.
+
+The result now lives at `/var/lib/dazfire-redteam/status.json`:
+- owned by root and group-readable by `dazfire`, so the AI service and the enforcer can read it;
+- only root can write it, i.e. `sudo dazfire-redteam` or the dashboard's run button.
+
+This also closes a gap. Before, the result file belonged to the AI service's own user, so a compromised AI service could have rewritten it and granted itself rule drafting. The old file is deleted, not carried over, so **run the red-team suite once more** after upgrading.
+
+177 unit tests.
