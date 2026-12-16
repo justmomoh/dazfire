@@ -1,0 +1,6 @@
+[Unit]
+Description=Dazfire: renew the dashboard's HTTPS certificate when it nears expiry
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dazfire-tls-setup

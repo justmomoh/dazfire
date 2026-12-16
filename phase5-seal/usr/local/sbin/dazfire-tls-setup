@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# HTTPS for the Dazfire dashboard (0.12.2).
+#
+# Makes a private "Dazfire Home CA" on this box and a server certificate signed by it.
+# You install the CA once on each phone or computer (https://dazfire.home:8080/trust).
+#
+# The CA is name-constrained: it can only vouch for dazfire.home and Dazfire's own
+# networks (10.10.10.0/24, 10.10.99.0/24). Even a stolen CA key could not be used to
+# impersonate any other website to the devices that trust it.
+#
+#   sudo dazfire-tls-setup          create what's missing; renew the server certificate
+#                                   if it expires within 60 days (the CA is kept)
+#   sudo dazfire-tls-setup --show   fingerprint and expiry dates
+#   sudo dazfire-tls-setup --renew  new server certificate now (same CA: nothing to reinstall)
+#   sudo dazfire-tls-setup --new-ca start over with a new CA (every device must trust it again)
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo dazfire-tls-setup"; exit 1; }
+command -v openssl >/dev/null || { echo "openssl is missing: sudo apt install openssl"; exit 1; }
+
+D=/etc/dazfire/tls
+CA_KEY=$D/ca.key CA_CRT=$D/ca.crt KEY=$D/server.key CRT=$D/server.crt
+HOSTNAME_SHORT=$(hostname -s 2>/dev/null || echo dazfire)
+# server certificate lifetime: 397 days, the most Apple devices accept for a server
+# certificate; renewed automatically by dazfire-tls-renew.timer
+DAYS=397
+
+fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2; }
+show() {
+  [[ -s $CA_CRT ]] || { echo "No certificate yet. Run: sudo dazfire-tls-setup"; return 1; }
+  echo "Dazfire Home CA"
+  echo "  fingerprint (SHA-256): $(fingerprint "$CA_CRT")"
+  echo "  valid until:           $(openssl x509 -in "$CA_CRT" -noout -enddate | cut -d= -f2)"
+  if [[ -s $CRT ]]; then
+    echo "Dashboard certificate"
+    echo "  valid until:           $(openssl x509 -in "$CRT" -noout -enddate | cut -d= -f2)"
+    echo "  names:                 $(openssl x509 -in "$CRT" -noout -ext subjectAltName | tail -1 | sed 's/^ *//')"
+  fi
+  echo "Install the CA on each device: http://dazfire.home:8080/trust (or http://10.10.10.1:8080/trust)"
+}
+
+case "${1:-}" in
+  --show) show; exit $? ;;
+  --new-ca) rm -f "$CA_KEY" "$CA_CRT" "$KEY" "$CRT"; echo "Old CA removed: every device must trust the new one." ;;
+  --renew) rm -f "$CRT" ;;
+  "") ;;
+  *) echo "usage: sudo dazfire-tls-setup [--show|--renew|--new-ca]"; exit 1 ;;
+esac
+
+install -d -m 0750 -o root -g dazfire "$D"
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+umask 077
+
+if [[ ! -s $CA_KEY || ! -s $CA_CRT ]]; then
+  cat > "$TMP/ca.cnf" <<EOF
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = v3_ca
+[dn]
+CN = Dazfire Home CA ($HOSTNAME_SHORT)
+O = Dazfire
+[v3_ca]
+basicConstraints = critical, CA:true, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+nameConstraints = critical, permitted;DNS:dazfire.home, permitted;DNS:.dazfire.home, permitted;IP:10.10.10.0/255.255.255.0, permitted;IP:10.10.99.0/255.255.255.0
+EOF
+  openssl ecparam -name prime256v1 -genkey -noout -out "$TMP/ca.key"
+  openssl req -new -x509 -sha256 -days 3650 -key "$TMP/ca.key" -config "$TMP/ca.cnf" -out "$TMP/ca.crt"
+  install -m 0600 -o root -g root "$TMP/ca.key" "$CA_KEY"
+  install -m 0644 -o root -g root "$TMP/ca.crt" "$CA_CRT"
+  rm -f "$CRT"
+  echo "Created the Dazfire Home CA (valid 10 years)."
+fi
+
+renew=0
+if [[ ! -s $CRT || ! -s $KEY ]]; then renew=1
+elif ! openssl x509 -in "$CRT" -noout -checkend $((60 * 86400)) >/dev/null; then renew=1
+elif ! openssl verify -CAfile "$CA_CRT" "$CRT" >/dev/null 2>&1; then renew=1
+fi
+
+if (( renew )); then
+  cat > "$TMP/srv.cnf" <<EOF
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = dazfire.home
+O = Dazfire
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:dazfire.home, DNS:fw.dazfire.home, IP:10.10.10.1, IP:10.10.99.1
+authorityKeyIdentifier = keyid
+subjectKeyIdentifier = hash
+EOF
+  openssl ecparam -name prime256v1 -genkey -noout -out "$TMP/server.key"
+  openssl req -new -sha256 -key "$TMP/server.key" -config "$TMP/srv.cnf" -out "$TMP/server.csr"
+  openssl x509 -req -sha256 -days $DAYS -in "$TMP/server.csr" -CA "$CA_CRT" -CAkey "$CA_KEY" \
+    -set_serial "0x$(openssl rand -hex 16)" -extfile "$TMP/srv.cnf" -extensions ext -out "$TMP/server.crt" 2>/dev/null
+  openssl verify -CAfile "$CA_CRT" "$TMP/server.crt" >/dev/null
+  # the dashboard (user dazfire) reads the key; nobody else
+  install -m 0640 -o root -g dazfire "$TMP/server.key" "$KEY"
+  install -m 0644 -o root -g root "$TMP/server.crt" "$CRT"
+  echo "Issued the dashboard certificate (valid $DAYS days, renewed automatically)."
+  systemctl try-restart dazfire-web 2>/dev/null || true
+fi
+show

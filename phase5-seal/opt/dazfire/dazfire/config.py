@@ -31,7 +31,13 @@ DEFAULTS = {
             # Host headers accepted (DNS-rebinding protection); any port
             "allowed_hosts": "10.10.10.1,fw.dazfire.home,dazfire.home,localhost,127.0.0.1",
             # Dashboard login (0.9): PBKDF2 hash, set with dazfire-set-dashboard-password
-            "password_file": "/etc/dazfire/dashboard.pass"},
+            "password_file": "/etc/dazfire/dashboard.pass",
+            # HTTPS (0.12.2): auto = use it when dazfire-tls-setup has made a certificate.
+            # The same port answers both: HTTPS, and plain HTTP that is only redirected.
+            "tls": "auto",
+            "tls_cert": "/etc/dazfire/tls/server.crt",
+            "tls_key": "/etc/dazfire/tls/server.key",
+            "tls_ca": "/etc/dazfire/tls/ca.crt"},
     "ai": {
         # 0.12: choose with sudo dazfire-ai-setup, which writes /etc/dazfire/ai.conf
         "preset": "claude",               # see dazfire/ai/presets.py
@@ -110,7 +116,7 @@ DEFAULTS = {
         "ids_min_severity": "1",                       # notify for IDS alerts at this severity or worse
         "max_per_hour": "12",
         "interval": "60",
-        "click_url": "http://dazfire.home:8080/",
+        "click_url": "https://dazfire.home:8080/",
         "state_dir": "/var/lib/dazfire-notify",
     },
     "collector": {"interval": "5", "journal": "yes"},
@@ -145,6 +151,9 @@ class Config:
             raise ValueError("[network] mode must be 'simple' or 'advanced'")
         self.search_domains = tuple(
             "." + s.strip().strip(".").lower() for s in cp["network"]["search_domains"].split(",") if s.strip())
+        w = cp["web"]
+        self.web_tls = w["tls"].strip().lower()
+        self.web_tls_cert, self.web_tls_key, self.web_tls_ca = w["tls_cert"], w["tls_key"], w["tls_ca"]
         self.allowed_hosts = {s.strip().lower() for s in cp["web"]["allowed_hosts"].split(",") if s.strip()}
         self.web_password_file = cp["web"]["password_file"]
         a = cp["ai"]

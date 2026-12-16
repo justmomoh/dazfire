@@ -43,7 +43,7 @@ case "${1:-status}" in
       expiry" for it, so the firewall doesn't drop off your tailnet every few months.
    2. Install the Tailscale app on your phone and sign in with the same account.
 
-  Away from home, with Tailscale switched on:  http://10.10.10.1:8080
+  Away from home, with Tailscale switched on:  https://10.10.10.1:8080
   SSH from a laptop on your tailnet:            ssh $(logname 2>/dev/null || echo you)@10.10.10.1
 EOT
     ;;

@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import socket
+import ssl
 import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +49,11 @@ FILES = {
 PUBLIC = {"/login", "/login.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png",
           "/icon-512.png", "/apple-touch-icon.png"}
 COOKIE = "dz_session={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}"
+# Over HTTPS the cookie is also Secure: the browser never sends it over plain HTTP
+COOKIE_TLS = COOKIE + "; Secure"
+# Plain HTTP serves only these when HTTPS is on (so a phone can fetch the home CA
+# before it trusts it); everything else is redirected to https://
+PLAIN_OK = {"/ca.crt", "/trust"}
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
                                "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
@@ -460,6 +466,47 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj, extra=None):
         self._send(code, json.dumps(obj, default=str).encode(), "application/json", extra)
 
+    def _tls(self):
+        return isinstance(self.connection, ssl.SSLSocket)
+
+    def _cookie(self, token, age):
+        return (COOKIE_TLS if self._tls() else COOKIE).format(token, age)
+
+    def _plain_redirect(self):
+        """HTTPS is on and this arrived as plain HTTP: send it to https:// (same host
+        and port), except the home CA certificate and its instructions."""
+        if not getattr(self.server, "tls", False) or self._tls():
+            return False
+        u = urlparse(self.path)
+        if u.path == "/ca.crt" and self.command in ("GET", "HEAD"):
+            try:
+                body = Path(self.api.cfg.web_tls_ca).read_bytes()
+            except OSError:
+                self._json(404, {"error": "no CA certificate"})
+                return True
+            self._send(200, body, "application/x-x509-ca-cert",
+                       {"Content-Disposition": 'attachment; filename="dazfire-home-ca.crt"'})
+            return True
+        if u.path == "/trust" and self.command in ("GET", "HEAD"):
+            self._trust_page()
+            return True
+        host = (self.headers.get("Host") or self.api.cfg.web_bind).strip()
+        self._send(301, b"", "text/plain", {"Location": f"https://{host}{u.path if u.path.startswith('/') else '/'}"})
+        return True
+
+    def _trust_page(self):
+        """How to install the home CA, with its fingerprint to compare against the one
+        dazfire-tls-setup printed on the console (this page itself may be plain HTTP)."""
+        try:
+            der = ssl.PEM_cert_to_DER_cert(Path(self.api.cfg.web_tls_ca).read_text())
+            import hashlib
+            h = hashlib.sha256(der).hexdigest().upper()
+            fp = ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+        except (OSError, ValueError):
+            fp = "(no certificate yet: run sudo dazfire-tls-setup)"
+        page = (STATIC / "trust.html").read_text().replace("{{FINGERPRINT}}", fp)
+        self._send(200, page.encode(), "text/html; charset=utf-8")
+
     def _token(self):
         return cookie_token(self.headers.get("Cookie"))
 
@@ -475,9 +522,17 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
-        if not self._host_ok():
+        if not self._host_ok() or self._plain_redirect():
             return
         u = urlparse(self.path)
+        if u.path in PLAIN_OK:          # also available over HTTPS
+            if u.path == "/trust":
+                return self._trust_page()
+            try:
+                return self._send(200, Path(self.api.cfg.web_tls_ca).read_bytes(), "application/x-x509-ca-cert",
+                                  {"Content-Disposition": 'attachment; filename="dazfire-home-ca.crt"'})
+            except OSError:
+                return self._json(404, {"error": "no CA certificate"})
         if u.path in PUBLIC:
             name, ctype = FILES[u.path]
             return self._send(200, (STATIC / name).read_bytes(), ctype)
@@ -530,6 +585,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return
+        if getattr(self.server, "tls", False) and not self._tls():
+            return self._json(403, {"error": "use https://"})   # never take a password over plain HTTP
         path = urlparse(self.path).path
         if path not in AI_POST and path not in ENF_POST and path not in ("/api/rules/request", "/api/rules/manual",
                                                                           "/api/rules/tune", "/api/login",
@@ -562,10 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 log.warning("dashboard login refused from %s: %s", self.client_address[0], e)
                 return self._json(e.code, {"error": str(e)}, extra)
             log.info("dashboard login from %s", self.client_address[0])
-            return self._json(200, {"ok": True}, {"Set-Cookie": COOKIE.format(token, 7 * 86400)})
+            return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie(token, 7 * 86400)})
         if path == "/api/logout":
             self.auth.logout(self._token())
-            return self._json(200, {"ok": True}, {"Set-Cookie": COOKIE.format("", 0)})
+            return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
         if path in AI_POST:
             code, obj = ai_call(cfg, "POST", AI_POST[path], payload)
         elif path in ENF_POST:
@@ -602,6 +659,50 @@ class Handler(BaseHTTPRequestHandler):
         log.info("%s %s", self.address_string(), fmt % args)
 
 
+class DualServer(ThreadingHTTPServer):
+    """HTTPS and plain HTTP on one port (0.12.2), so no firewall rule changes.
+    Each connection's first byte is peeked in its own thread: 0x16 starts a TLS
+    handshake, anything else is plain HTTP, which the handler only redirects.
+    A slow or silent client ties up its own thread, never the accept loop."""
+    daemon_threads = True
+    tls = False
+    ctx = None
+
+    def finish_request(self, request, client_address):
+        if self.tls:
+            try:
+                request.settimeout(15)
+                first = request.recv(1, socket.MSG_PEEK)
+                if first == b"\x16":
+                    request = self.ctx.wrap_socket(request, server_side=True)
+                if not first:
+                    return
+            except (OSError, ssl.SSLError) as e:
+                log.debug("TLS handshake from %s failed: %s", client_address[0], e)
+                return
+            request.settimeout(None)
+        self.RequestHandlerClass(request, client_address, self)
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        except OSError:
+            pass
+
+
+def tls_context(cfg):
+    if cfg.web_tls in ("no", "off", "false", "0"):
+        return None
+    if not (os.path.exists(cfg.web_tls_cert) and os.path.exists(cfg.web_tls_key)):
+        if cfg.web_tls in ("yes", "on", "true", "1"):
+            raise SystemExit("tls = yes but no certificate: run 'sudo dazfire-tls-setup'")
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(cfg.web_tls_cert, cfg.web_tls_key)
+    return ctx
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     cfg = Config()
@@ -609,8 +710,10 @@ def main():
     Handler.auth = Auth(cfg.web_password_file)
     if not Handler.auth.configured():
         log.warning("no dashboard password set: run 'sudo dazfire-set-dashboard-password'")
-    srv = ThreadingHTTPServer((cfg.web_bind, cfg.web_port), Handler)
-    log.info("dashboard on http://%s:%s/", cfg.web_bind, cfg.web_port)
+    srv = DualServer((cfg.web_bind, cfg.web_port), Handler)
+    srv.ctx = tls_context(cfg)
+    srv.tls = srv.ctx is not None
+    log.info("dashboard on %s://%s:%s/", "https" if srv.tls else "http", cfg.web_bind, cfg.web_port)
     srv.serve_forever()
 
 

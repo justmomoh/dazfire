@@ -253,7 +253,7 @@ sudo dazfire-remote-access off
 - **What's exposed:** Dazfire offers your Tailscale devices exactly one address, its own `10.10.10.1`, and only the dashboard and SSH on it. Nothing else on your home network can be reached through Tailscale, and **no port is opened on your internet connection.**
 - **Firewall:** Tailscale runs with `--netfilter-mode=off` and `--accept-dns=false`. Dazfire's own rules decide what `tailscale0` can reach.
 - **Two one-time steps in the Tailscale admin console:** approve the `10.10.10.1/32` route, and turn off key expiry for "dazfire". The setup command prints both.
-- **Away from home:** turn Tailscale on in your phone, then open `http://10.10.10.1:8080`. You still need the dashboard password.
+- **Away from home:** turn Tailscale on in your phone, then open `https://10.10.10.1:8080`. You still need the dashboard password.
 - **Not tested here:** the real Tailscale install and sign-in. The tests stand in a fake `tailscale0` interface to check the firewall side.
 
 ### Also
@@ -370,3 +370,42 @@ Models differ a lot in how well they resist prompt injection. **Rule drafting is
 ### 0.12.1
 
 - Red-team reports are saved in `/var/lib/dazfire-redteam/` instead of the folder you happened to be in (a run started from `dazfire-ai-setup` left its report in `/opt/dazfire`, which the next upgrade replaces). Move any old report there with `sudo mv /opt/dazfire/dazfire-redteam-*.json /root/dazfire-redteam-*.json /var/lib/dazfire-redteam/`.
+
+## 13. Version 0.12.2: HTTPS for the dashboard
+
+The dashboard is now **https://dazfire.home:8080** (or `https://10.10.10.1:8080`). Passwords, PINs and session cookies no longer cross your Wi-Fi in clear text. This had to come before any API key can be typed into the dashboard.
+
+### Your own certificate authority
+
+- The installer runs `sudo dazfire-tls-setup`, which makes a private **Dazfire Home CA** on the box and a dashboard certificate signed by it.
+- You install the CA once on each phone or computer: open **http://dazfire.home:8080/trust**. That page has steps for iPhone, Android, Windows and Mac, and the CA's fingerprint. Compare it with what `sudo dazfire-tls-setup --show` prints on the box.
+- **The CA can only vouch for Dazfire.** It is name-constrained to `dazfire.home` and Dazfire's own networks (10.10.10.0/24 and 10.10.99.0/24). Even if its key were stolen, it could not be used to impersonate your bank or any other site to the devices that trust it. A test proves this: a certificate for another website, signed with the CA's own key, is rejected.
+- The CA's key stays root-only on the box. The dashboard only reads its own certificate key.
+
+### Certificate lifetime
+
+- The dashboard certificate lasts 397 days, the most Apple devices accept. A weekly timer renews it 60 days before it expires.
+- Renewal uses the same CA, so nothing needs reinstalling on your devices.
+- `sudo dazfire-tls-setup --new-ca` starts over with a new CA; every device then has to trust the new one.
+
+### One port
+
+- HTTPS and plain HTTP share port 8080, so no firewall rule changed.
+- Plain HTTP only redirects to `https://`. The exceptions are the CA certificate and the trust page, so a phone can fetch the CA before it trusts it.
+- A login, or any other POST, over plain HTTP is refused.
+- Over HTTPS the session cookie is marked `Secure`, so the browser never sends it unencrypted.
+
+### On a phone
+
+If you added the dashboard to the home screen, remove that icon and add it again from the https address.
+
+### Tests
+
+167 unit tests, including real TLS on a local port:
+- the certificate checks out against the CA;
+- plain HTTP is redirected;
+- the CA and trust page are served over plain HTTP;
+- no password is accepted over plain HTTP;
+- the cookie is Secure;
+- a silent client can't stall the server;
+- the name constraints reject a rogue certificate.

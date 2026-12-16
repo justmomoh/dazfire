@@ -76,7 +76,7 @@ No recabling is needed. `ports.conf` already matches how your box is cabled toda
    | AP check | `sudo dazfire-check-ap 30` while using a phone on each network | Untagged, VLAN 30 and 40 show frames |
    | Isolated port | Laptop on `enp2s0f1`: open a website, then try `http://10.10.10.1:8080` | Website loads (10.10.50.x address), dashboard times out |
    | Management door | Laptop on `enp2s0f3`: `ssh dazzle@10.10.99.1` | Works |
-   | Dashboard | **http://dazfire.home:8080** | New "Network separation" tile |
+   | Dashboard | **https://dazfire.home:8080** | New "Network separation" tile |
    | AI still safe | `sudo dazfire-redteam` | 9/9 |
 
 **If anything goes wrong:** the previous configs are in `/root/dazfire-backup-<time>/`. Copying `etc/network/interfaces`, `etc/nftables.conf` and `etc/kea/kea-dhcp4.conf` back and rebooting restores the 0.6 network.
@@ -89,7 +89,7 @@ No recabling is needed. `ports.conf` already matches how your box is cabled toda
    - It asks for your Anthropic API key (press `n` to skip).
    - It asks you to choose an approval PIN.
 3. Plug your access point into the AP port, then move the modem cable to the internet port.
-4. Open **http://dazfire.home:8080** from a Trusted device.
+4. Open **https://dazfire.home:8080** from a Trusted device.
 
 **Different hardware?** Leave `ports.conf` as it is. Roles whose ports don't exist are filled from the remaining wired ports in this order: AP, Management, Isolated, Trusted. With only two ports, you get the internet port and the AP port. Set a role to `none` to leave it out. The installer always shows the plan before changing anything.
 

@@ -327,7 +327,7 @@ class TestNotify(unittest.TestCase):
         n._send({"title": "New device", "message": "x", "priority": 3, "tags": ["shield"]})
         srv.shutdown()
         self.assertEqual(got["body"]["topic"], "dazfire-abcdefghijkl")
-        self.assertEqual(got["body"]["click"], "http://dazfire.home:8080/")
+        self.assertEqual(got["body"]["click"], "https://dazfire.home:8080/")
         self.assertEqual(got["auth"], "Bearer tk_secret")
         self.assertEqual(got["ctype"], "application/json")
         with open(f"{self.d}/topic", "w") as f:

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dazfire · trust this device</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  main { max-width: 760px; margin: 24px auto; padding: 0 16px; }
+  .fp { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; background: var(--panel);
+        border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  h2 { margin-top: 28px; }
+  li { margin: 6px 0; }
+  .dl { display: inline-block; margin: 8px 0 4px; padding: 10px 16px; border-radius: 8px; background: var(--accent);
+        color: #111; font-weight: 700; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Make this device trust Dazfire</h1>
+  <p>Dazfire's dashboard uses HTTPS with a certificate from your own <strong>Dazfire Home CA</strong>, made on the firewall itself. Install that CA once on each phone or computer you use for the dashboard, and the browser stops warning.</p>
+  <p>The CA can only vouch for Dazfire's own addresses (<code>dazfire.home</code>, <code>10.10.10.x</code>, <code>10.10.99.x</code>). Even if its key were stolen, it could not be used to impersonate any other website.</p>
+  <a class="dl" href="/ca.crt">Download the Dazfire Home CA</a>
+  <p>Before trusting it, compare this fingerprint (SHA-256) with the one <code>sudo dazfire-tls-setup --show</code> prints on the firewall:</p>
+  <div class="fp">{{FINGERPRINT}}</div>
+
+  <h2>iPhone and iPad</h2>
+  <ol>
+    <li>Open this page in <strong>Safari</strong> and tap the download button, then <strong>Allow</strong>.</li>
+    <li>Settings → <strong>Profile Downloaded</strong> → Install (enter your passcode).</li>
+    <li>Settings → General → About → <strong>Certificate Trust Settings</strong> → turn on <em>Dazfire Home CA</em>.</li>
+  </ol>
+  <h2>Android</h2>
+  <ol>
+    <li>Tap the download button.</li>
+    <li>Settings → Security (or Security &amp; privacy) → More security settings → Encryption &amp; credentials → <strong>Install a certificate</strong> → <strong>CA certificate</strong> → Install anyway → choose the downloaded file.</li>
+    <li>Chrome uses it at once. (Menus differ a little between phone makers: search Settings for "CA certificate".)</li>
+  </ol>
+  <h2>Windows</h2>
+  <ol>
+    <li>Download, then double-click the file → <strong>Install Certificate</strong> → Current User → <strong>Place all certificates in the following store</strong> → Browse → <em>Trusted Root Certification Authorities</em> → Finish → Yes.</li>
+    <li>Restart the browser. (Firefox keeps its own list: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import.)</li>
+  </ol>
+  <h2>Mac</h2>
+  <ol>
+    <li>Download and double-click the file: it opens Keychain Access.</li>
+    <li>Find <em>Dazfire Home CA</em> in the login keychain, double-click it → Trust → <strong>Always Trust</strong>.</li>
+  </ol>
+  <h2>Then</h2>
+  <p>Open <a href="https://dazfire.home:8080/">https://dazfire.home:8080/</a> (or <code>https://10.10.10.1:8080/</code>). A phone that added the dashboard to its home screen should remove that icon and add it again from the https address.</p>
+</main>
+</body>
+</html>

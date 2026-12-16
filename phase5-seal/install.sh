@@ -64,7 +64,7 @@ install -m 0755 usr/local/sbin/dazfire-notify-setup /usr/local/sbin/dazfire-noti
 install -m 0755 usr/local/sbin/dazfire-admin-devices /usr/local/sbin/dazfire-admin-devices
 install -m 0755 usr/local/sbin/dazfire-remote-access /usr/local/sbin/dazfire-remote-access
 # 0.12: choose any AI (cloud or local); red-team gate for rule drafting
-for c in dazfire-ai-setup dazfire-set-key dazfire-redteam; do install -m 0755 "usr/local/sbin/$c" "/usr/local/sbin/$c"; done
+for c in dazfire-ai-setup dazfire-set-key dazfire-redteam dazfire-tls-setup; do install -m 0755 "usr/local/sbin/$c" "/usr/local/sbin/$c"; done
 # Keys: one root-only file per AI in /etc/dazfire/keys; ai.key = the one in use, the
 # only key the AI service is given. An older install's Anthropic key moves over.
 install -d -m 0700 -o root -g root /etc/dazfire/keys
@@ -79,7 +79,8 @@ if [[ ! -e /etc/dazfire/ai.key ]]; then
   fi
 fi
 command -v qrencode >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qrencode >/dev/null 2>&1 || true
-for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service dazfire-ai.service; do
+for u in dazfire-doh-update.service dazfire-doh-update.timer dazfire-enforcer.service dazfire-notify.service dazfire-ai.service \
+         dazfire-tls-renew.service dazfire-tls-renew.timer; do
   install -m 0644 "etc/systemd/system/$u" "/etc/systemd/system/$u"
 done
 # 0.8: alert tuning file (the enforcer writes it; Suricata reads it) and
@@ -142,6 +143,13 @@ if ! grep -qE '^enabled *= *yes' <(sed -n '/^\[notify\]/,/^\[/p' /etc/dazfire/da
   if [[ "${A,,}" == y* ]]; then /usr/local/sbin/dazfire-notify-setup || true
   else echo "  Later: sudo dazfire-notify-setup"; fi
 fi
+# 0.12.2: HTTPS for the dashboard (a home CA, name-constrained to Dazfire's own addresses)
+echo
+echo "== Dashboard HTTPS (0.12.2) =="
+/usr/local/sbin/dazfire-tls-setup | sed 's/^/  /'
+systemctl enable --now dazfire-tls-renew.timer >/dev/null 2>&1 || true
+systemctl restart dazfire-web
+echo "  Each phone or computer: open http://dazfire.home:8080/trust and install the CA once."
 # 0.12: rule drafting needs a red-team pass for the AI in use
 AISTATE=$(cd /opt/dazfire && python3 -B -c "from dazfire.config import Config; from dazfire.ai.engine import redteam_status, load_api_key; c=Config(); print(redteam_status(c)['state'], c.ai_provider, c.ai_model)" 2>/dev/null || echo "unknown")
 echo "  AI: ${AISTATE#* } · red team: ${AISTATE%% *}"
