@@ -43,7 +43,7 @@ function withRange(path) { return path + (path.includes("?") ? "&" : "?") + "hou
 
 async function api(path) {
   const r = await fetch(path, { cache: "no-store" });
-  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
+  if (r.status === 401) { location.replace("/login" + location.hash); throw new Error("login required"); }
   if (!r.ok) {
     let msg = "";
     try { msg = (await r.json()).error || ""; } catch (e) { /* not JSON */ }
@@ -58,7 +58,7 @@ async function post(path, payload) {
     headers: { "Content-Type": "application/json", "X-Dazfire-Request": "1" },
     body: JSON.stringify(payload),
   });
-  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
+  if (r.status === 401) { location.replace("/login" + location.hash); throw new Error("login required"); }
   let data = {};
   try { data = await r.json(); } catch (e) { /* non-JSON */ }
   if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
@@ -691,7 +691,7 @@ function busy() {
 
 $("#logout").addEventListener("click", async () => {
   try { await post("/api/logout", {}); } catch (e) { /* logged out anyway */ }
-  location.replace("/login");
+  location.replace("/login" + location.hash);
 });
 
 // ---------------- AI (Phase 3) ----------------

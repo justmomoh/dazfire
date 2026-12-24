@@ -53,6 +53,31 @@ def safe_name(s, own=None):
     return f'"{s}" (device-supplied name)' if s else "unnamed device"
 
 
+def device_label(c, ip, mac=None, ts=None, cfg=None):
+    """0.14: who an alert is about, in words a homeowner recognises.
+    The device is found by the MAC recorded with the alert, else by which device had that
+    address at the time (address history), else by who has it now. Returns (label, mac):
+    'Living room TV (Untrusted, 10.10.30.150)'. The address stays, after the name, because
+    a device-supplied name can lie: the address and zone come from Dazfire itself."""
+    if not mac and ip:
+        r = None
+        if ts is not None:
+            r = c.execute("SELECT mac FROM ip_history WHERE ip=? AND first_seen <= ? "
+                          "ORDER BY first_seen DESC LIMIT 1", (ip, ts + 60)).fetchone()
+        r = r or c.execute("SELECT mac FROM devices WHERE ip=? ORDER BY last_seen DESC LIMIT 1", (ip,)).fetchone()
+        mac = r[0] if r else None
+    dev = c.execute("SELECT hostname, name, segment FROM devices WHERE mac=?", (mac,)).fetchone() if mac else None
+    seg = (dev["segment"] if dev else None) or (cfg.segment(ip) if cfg and ip else None)
+    where = ", ".join(x for x in (ZONES.get(seg), ip) if x)
+    if dev and (dev["name"] or "").strip():
+        who = OWN_NAME.sub("", dev["name"]).strip()[:40]
+    elif dev and SAFE_NAME.sub("", dev["hostname"] or ""):
+        who = safe_name(dev["hostname"])
+    else:
+        who = "Unnamed device"
+    return (f"{who} ({where})" if where else who), mac
+
+
 def safe_text(s, n=120):
     return SAFE_TEXT.sub("", s or "")[:n]
 
@@ -124,28 +149,37 @@ class Notifier:
                         continue   # visitors come and go: listed on the dashboard, no phone alert
                     zone = ZONES.get(r["segment"], "home")
                     ev.append({"kind": "new_device", "ts": now, "urgent": False, "priority": 3,
+                               "mac": None if minimal else r["mac"],
                                "line": f"New device on the {zone} network" if minimal else
                                f"{safe_name(r['hostname'], r['name'])} at {r['ip'] or 'no address'} ({zone})"})
                 if rows:
                     s["device_ts"] = max(r["first_seen"] for r in rows)
             if "ids" in on:
-                rows = c.execute("SELECT id, signature, severity, src_ip, dst_ip FROM alerts WHERE id > ? "
+                rows = c.execute("SELECT id, ts, signature, severity, src_ip, dst_ip, mac FROM alerts WHERE id > ? "
                                  "ORDER BY id LIMIT 500", (s["alert_id"],)).fetchall()
                 for r in rows:
                     if r["severity"] is not None and r["severity"] <= min_sev:
-                        dev = r["src_ip"] if self.cfg.segment(r["src_ip"]) else r["dst_ip"]
+                        if minimal:
+                            ev.append({"kind": "ids", "ts": now, "urgent": r["severity"] == 1, "priority": 4,
+                                       "line": f"Severity {r['severity']} IDS alert"})
+                            continue
+                        ip = r["src_ip"] if self.cfg.segment(r["src_ip"]) else r["dst_ip"]
+                        who, mac = device_label(c, ip, r["mac"], r["ts"], self.cfg)
                         ev.append({"kind": "ids", "ts": now, "urgent": r["severity"] == 1, "priority": 4,
-                                   "line": f"Severity {r['severity']} IDS alert" if minimal else
-                                   f"{safe_text(r['signature'])} ({dev})"})
+                                   "who": who, "mac": mac, "line": f"{who}: {safe_text(r['signature'])}"})
                 if rows:
                     s["alert_id"] = rows[-1]["id"]
             if "doh" in on:
                 rows = c.execute("SELECT src_ip, COUNT(*) AS n, MAX(ts) AS t FROM fw_events WHERE ts > ? "
                                  "AND prefix IN ('dz-doh','dz-dot') GROUP BY src_ip", (s["fw_ts"],)).fetchall()
                 for r in rows:
-                    ev.append({"kind": "doh", "ts": now, "urgent": False, "priority": 3,
-                               "line": "A restricted device tried encrypted DNS (blocked)" if minimal else
-                               f"{r['src_ip']} tried encrypted DNS {r['n']}x (blocked)"})
+                    if minimal:
+                        ev.append({"kind": "doh", "ts": now, "urgent": False, "priority": 3,
+                                   "line": "A restricted device tried encrypted DNS (blocked)"})
+                        continue
+                    who, mac = device_label(c, r["src_ip"], None, r["t"], self.cfg)
+                    ev.append({"kind": "doh", "ts": now, "urgent": False, "priority": 3, "who": who, "mac": mac,
+                               "line": f"{who} tried to skip Dazfire's DNS {r['n']}x (blocked)"})
                 if rows:
                     s["fw_ts"] = max(r["t"] for r in rows)
         if "approval" in on:
@@ -188,9 +222,12 @@ class Notifier:
     # ---------------- grouping and sending ----------------
     TITLES = {"new_device": ("New device", "{n} new devices"),
               "approval": ("Rule waiting for approval", "{n} rules waiting for approval"),
-              "ids": ("High-severity IDS alert", "{n} high-severity IDS alerts"),
-              "doh": ("Encrypted-DNS bypass blocked", "Encrypted-DNS bypass blocked ({n})"),
+              "ids": ("Security alert", "{n} security alerts"),
+              "doh": ("DNS bypass blocked", "DNS bypass blocked ({n})"),
               "health": ("Dazfire health", "Dazfire health ({n})")}
+    # 0.14: tapping a notification opens the page it is about
+    PAGES = {"new_device": "#/devices/new", "approval": "#/rules", "ids": "#/alerts", "doh": "#/dns",
+             "health": "#/"}
 
     def compose(self, events):
         msgs = []
@@ -201,9 +238,20 @@ class Notifier:
             one, many = self.TITLES[kind]
             lines = [e["line"] for e in group]
             body = "\n".join(lines[:6]) + (f"\n...and {len(lines) - 6} more" if len(lines) > 6 else "")
-            msgs.append({"kind": kind, "title": one if len(group) == 1 else many.format(n=len(group)), "message": body,
-                         "priority": max(e["priority"] for e in group),
-                         "tags": ["warning"] if kind in ("ids", "health") else ["shield"]})
+            title = one if len(group) == 1 else many.format(n=len(group))
+            macs = {e.get("mac") for e in group}
+            whos = {e.get("who") for e in group}
+            if len(whos) == 1 and None not in whos and not next(iter(whos)).startswith("Unnamed"):
+                # all about one device: say which in the title, the first thing a phone shows
+                title = f"{title}: {next(iter(whos)).split(' (')[0]}"[:90]
+            page = self.PAGES[kind]
+            if len(macs) == 1 and None not in macs:
+                page = "#/device/" + next(iter(macs))
+            msg = {"kind": kind, "title": title, "message": body, "priority": max(e["priority"] for e in group),
+                   "tags": ["warning"] if kind in ("ids", "health") else ["shield"]}
+            if self.cfg.notify_click_url and self.cfg.notify_detail != "minimal":
+                msg["click"] = self.cfg.notify_click_url.split("#")[0] + page
+            msgs.append(msg)
         return msgs
 
     def cycle(self):
@@ -237,8 +285,8 @@ class Notifier:
             raise RuntimeError("no valid ntfy topic (run: sudo dazfire-notify-setup)")
         body = {"topic": topic, "title": m["title"], "message": m["message"], "priority": m["priority"],
                 "tags": m.get("tags", [])}
-        if self.cfg.notify_click_url:
-            body["click"] = self.cfg.notify_click_url
+        if m.get("click") or self.cfg.notify_click_url:
+            body["click"] = m.get("click") or self.cfg.notify_click_url
         req = urllib.request.Request(self.cfg.notify_server.rstrip("/"), data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
         token = _read(self.cfg.notify_token_file)

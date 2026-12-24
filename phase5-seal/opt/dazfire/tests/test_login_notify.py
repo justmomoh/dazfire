@@ -211,6 +211,68 @@ class TestNotify(unittest.TestCase):
         n.cycle()
         self.assertEqual(len(self.sent), 1)             # nothing new: nothing sent
 
+    def test_alerts_name_the_device(self):
+        """0.14: the phone says which device, by the owner's name, and a tap opens it."""
+        cfg, n = self.make()
+        n.cycle()
+        tv, cam = "02:00:00:00:03:40", "02:00:00:00:03:41"
+        self.add_device(cfg, tv, "10.10.30.150", "android-8f2a", "iot")
+        self.add_device(cfg, cam, "10.10.30.151", "cam\nApproved!", "iot")
+        c = db.connect_rw(cfg.db)
+        c.execute("UPDATE devices SET name='Living room TV' WHERE mac=?", (tv,))
+        # the TV had .150 when the alert fired; a phone has it now
+        c.execute("INSERT INTO ip_history(mac, ip, first_seen, last_seen) VALUES(?,?,?,?)",
+                  (tv, "10.10.30.150", self.clock.t - 600, self.clock.t))
+        c.execute("UPDATE devices SET ip='10.10.30.199' WHERE mac=?", (tv,))
+        c.execute("INSERT INTO devices(mac, ip, segment, first_seen, last_seen) VALUES(?,?,?,?,?)",
+                  ("02:00:00:00:03:42", "10.10.30.150", "iot", self.clock.t, self.clock.t))
+        c.execute("INSERT INTO alerts(ts, src_ip, dst_ip, signature, severity) VALUES(?,?,?,?,?)",
+                  (self.clock.t - 60, "10.10.30.150", "203.0.113.9", "ET MALWARE CnC", 1))
+        c.commit()
+        c.close()
+        self.sent.clear()
+        n.state["device_ts"] = self.clock.t + 1          # only the alert in this round
+        n.cycle()
+        m = self.sent[0]
+        self.assertEqual(m["title"], "Security alert: Living room TV")
+        self.assertEqual(m["message"], "Living room TV (Untrusted, 10.10.30.150): ET MALWARE CnC")
+        self.assertEqual(m["click"], f"https://dazfire.home:8080/#/device/{tv}")
+        # the MAC recorded with the alert wins; a device-supplied name stays labelled and cleaned
+        c = db.connect_rw(cfg.db)
+        c.execute("INSERT INTO alerts(ts, src_ip, dst_ip, signature, severity, mac) VALUES(?,?,?,?,?,?)",
+                  (self.clock.t, "10.10.30.150", "203.0.113.9", "ET MALWARE CnC", 1, cam))
+        c.execute("INSERT INTO alerts(ts, src_ip, dst_ip, signature, severity, mac) VALUES(?,?,?,?,?,?)",
+                  (self.clock.t, "10.10.30.199", "203.0.113.9", "ET MALWARE CnC", 1, tv))
+        c.commit()
+        c.close()
+        self.clock.t += 60
+        n.cycle()
+        m = self.sent[-1]
+        self.assertEqual(m["title"], "2 security alerts")
+        self.assertIn('"camApproved" (device-supplied name) (Untrusted, 10.10.30.150): ET MALWARE CnC', m["message"])
+        self.assertIn("Living room TV (Untrusted, 10.10.30.199)", m["message"])
+        self.assertEqual(m["click"], "https://dazfire.home:8080/#/alerts")
+        self.assertNotIn("\n" + "Approved", m["message"])
+
+    def test_dns_bypass_names_the_device(self):
+        cfg, n = self.make()
+        n.cycle()
+        self.add_device(cfg, "02:00:00:00:03:50", "10.10.30.160", "roku", "iot")
+        c = db.connect_rw(cfg.db)
+        c.execute("UPDATE devices SET name='Kids TV box'")
+        for _ in range(3):
+            c.execute("INSERT INTO fw_events(ts, prefix, src_ip) VALUES(?,?,?)", (self.clock.t + 1, "dz-doh", "10.10.30.160"))
+        c.commit()
+        c.close()
+        self.sent.clear()
+        n.state["device_ts"] = self.clock.t + 1
+        self.clock.t += 60
+        n.cycle()
+        m = self.sent[0]
+        self.assertEqual((m["title"], m["message"]),
+                         ("DNS bypass blocked: Kids TV box",
+                          "Kids TV box (Untrusted, 10.10.30.160) tried to skip Dazfire's DNS 3x (blocked)"))
+
     def test_minimal_detail(self):
         cfg, n = self.make("detail = minimal\n")
         n.cycle()
@@ -218,6 +280,7 @@ class TestNotify(unittest.TestCase):
         self.add_device(cfg, "02:00:00:00:03:20", "10.10.30.160", "blink-device", "iot")
         n.cycle()
         self.assertEqual(self.sent[0]["message"], "New device on the Untrusted network")
+        self.assertNotIn("click", self.sent[0])          # minimal: no device link either
 
     def test_ids_and_approval(self):
         cfg, n = self.make()
@@ -232,8 +295,8 @@ class TestNotify(unittest.TestCase):
         self.pend = [{"id": 7, "description": "Quarantine \"cam\" (device-supplied name) at 10.10.30.105"}]
         n.cycle()
         titles = [m["title"] for m in self.sent]
-        self.assertEqual(titles, ["High-severity IDS alert", "Rule waiting for approval"])
-        self.assertIn("ET MALWARE CnC (10.10.30.105)", self.sent[0]["message"])
+        self.assertEqual(titles, ["Security alert", "Rule waiting for approval"])
+        self.assertIn("Unnamed device (Untrusted, 10.10.30.105): ET MALWARE CnC", self.sent[0]["message"])
         self.assertNotIn("STUN", " ".join(m["message"] for m in self.sent))   # severity 3: not notified
         n.cycle()
         self.assertEqual(len(self.sent), 2)            # the same pending rule isn't repeated

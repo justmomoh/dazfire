@@ -464,3 +464,21 @@ The result now lives at `/var/lib/dazfire-redteam/status.json`:
 This also closes a gap. Before, the result file belonged to the AI service's own user, so a compromised AI service could have rewritten it and granted itself rule drafting. The old file is deleted, not carried over, so **run the red-team suite once more** after upgrading.
 
 177 unit tests.
+
+## 15. Version 0.14: phone alerts name the device
+
+Security alerts and DNS-bypass notifications used to show only an address (`10.10.30.150`). They now say which device, by the name you gave it:
+
+| | Before | Now |
+| --- | --- | --- |
+| Title | High-severity IDS alert | Security alert: Living room TV |
+| Message | ET MALWARE CnC (10.10.30.150) | Living room TV (Untrusted, 10.10.30.150): ET MALWARE CnC |
+| DNS bypass | 10.10.30.160 tried encrypted DNS 3x (blocked) | Kids TV box (Untrusted, 10.10.30.160) tried to skip Dazfire's DNS 3x (blocked) |
+
+- **The right device, even after an address changes.** Dazfire uses the MAC recorded with the alert, then the address history (which device had that address when the alert fired), and only then whoever has the address now.
+- **Your names first.** A device you haven't named shows the name it gave itself, cleaned and labelled `(device-supplied name)`, because a device can call itself anything. With neither, it says "Unnamed device"; naming it on the dashboard fixes that for every future alert.
+- **The zone and address stay** after the name. They come from Dazfire, not the device, so a misleading device name can't hide where the traffic came from.
+- **Tap to open.** A notification about one device opens that device's page; several open the Security alerts, DNS, Rules or Devices page. If the phone isn't logged in, the page opens right after the login.
+- `[notify] detail = minimal` is unchanged: no names, addresses or device links leave the network.
+
+179 unit tests.

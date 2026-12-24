@@ -16,7 +16,7 @@ form.addEventListener("submit", async (ev) => {
     });
     let data = {};
     try { data = await r.json(); } catch (e) { /* non-JSON */ }
-    if (r.ok) { location.replace("/"); return; }
+    if (r.ok) { location.replace("/" + (/^#\/[\w\/:%.-]*$/.test(location.hash) ? location.hash : "")); return; }
     msg.textContent = data.error || ("Login failed (HTTP " + r.status + ")");
   } catch (e) {
     msg.textContent = "Can't reach Dazfire: " + e.message;
